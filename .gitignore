@@ -1,0 +1,5 @@
+test/
+challenge/
+
+.DS_Store
+__pycache__/
