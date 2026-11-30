@@ -33,8 +33,10 @@ and DINOv3 weights are downloaded at the first run and cached in the
 
 In `configs/modal/`, paths are container paths: the `cad-data` volume is at
 `/data`, and relative paths start from `/data`. Each command starts a
-detached job and prints its call ID, so the computer can be turned off.
-Follow a job with `uv run modal app logs <app>`.
+detached job, so the computer can be turned off. It prints the run page
+URL and the app ID (`ap-…`): follow the job on that page or with
+`uv run modal app logs <app ID>`, and a training run also in TensorBoard
+(step 4).
 
 1. Upload the data (once):
 
@@ -56,7 +58,8 @@ Follow a job with `uv run modal app logs <app>`.
 3. Train on `train_augmented.csv`. The job preprocesses the STEP files that
    have no `.npz` yet, trains, then fits the `NO_MATCH` threshold on the
    validation split and writes it into `best.pt`. Everything goes to
-   `/data/runs/full_b64_neg20`.
+   `/data/runs/full_b64_neg20`. Batch 64 in bfloat16; each epoch is
+   validated against the whole gallery.
 
    ```bash
    uv run python -m entrypoints.modal.training --config configs/modal/train.yml
@@ -107,6 +110,9 @@ uv run python -m entrypoints.training --config configs/train.yml
 
 Training needs a CUDA GPU to finish in reasonable time. Local preprocessing
 uses all CPU cores (`--preprocessing.workers` to change it).
+`configs/train.yml` trains on `train.csv`, with no negative parts; to add
+them, run `entrypoints.augmentation --config configs/augment.yml`, then train
+with `--data.labels challenge/labels/train_augmented.csv`.
 
 ## Hardware and time
 
@@ -115,12 +121,15 @@ uses all CPU cores (`--preprocessing.workers` to change it).
 | Upload the data (9.2 GB) | home network | 3.4 min |
 | Preprocess 13,988 STEP files | Modal CPU, up to 100 × 1 vCPU | 3.6 min |
 | Copy the data to the GPU job | Modal A100 job | 22 s |
-| Train 20 epochs | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~1 h 50 min |
+| Train 20 epochs, `full_b32` (batch 32, float32) | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~1 h 50 min |
+| Train 20 epochs, `full_b64_neg20` (batch 64, bfloat16) | same | TODO |
 | `NO_MATCH` calibration (597 drawings) | same | TODO |
 | Test (1,104 drawings) | same | TODO |
 | Inference, test (1,104) and held-out (1,748) | same | TODO |
 
-One epoch takes about 5.5 min: 105 steps of 2.8 s, then 28 s of validation.
+In `full_b32`, one epoch took about 5.5 min: 105 steps of 2.8 s, then 28 s
+of validation on its own parts. In `full_b64_neg20`, an epoch has about 80
+steps of about 1 s, then the validation on the whole gallery.
 Starting the containers adds about 2 min before the preprocessing.
 Development and small checks ran on a MacBook Pro (Apple M3 Pro, 18 GB).
 

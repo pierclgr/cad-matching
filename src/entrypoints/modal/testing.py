@@ -1,7 +1,8 @@
 """Tests a checkpoint on a Modal GPU, from a config with volume paths.
 
-The metrics go to the job logs (`modal app logs cad-testing`) and to a
-TensorBoard run next to the checkpoint on the volume. The job is detached.
+The metrics go to the job logs (`modal app logs <app ID>`, printed at
+launch) and to a TensorBoard run next to the checkpoint on the volume. The
+job is detached.
 
 Usage:
     uv run python -m entrypoints.modal.testing --config configs/modal/test.yml

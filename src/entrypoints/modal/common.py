@@ -152,7 +152,7 @@ def copy_data_to_local(data: DataConfig) -> DataConfig:
 
 
 def launch(app: modal.App, function: modal.Function, config: object) -> None:
-    """Starts a detached job and prints its call ID.
+    """Starts a detached job and prints its call ID and app ID.
 
     The job keeps running when this process ends, so closing the terminal or
     turning off the computer does not stop it.
@@ -164,4 +164,6 @@ def launch(app: modal.App, function: modal.Function, config: object) -> None:
     """
     with modal.enable_output(), app.run(detach=True):
         call: modal.FunctionCall = function.spawn(config)
-    print(f"Started call {call.object_id}. Logs: modal app logs {app.name}")
+        # a detached run is found by its app ID, not by the app name
+        app_id: str | None = app.app_id
+    print(f"Started call {call.object_id}. Logs: modal app logs {app_id}")

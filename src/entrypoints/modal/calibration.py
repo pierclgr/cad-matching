@@ -1,7 +1,8 @@
 """Fits the NO_MATCH threshold of a checkpoint on a Modal GPU.
 
 The threshold is added to the checkpoint file on the volume. The job is
-detached; read the result in its logs (`modal app logs cad-calibration`).
+detached; read the result in its logs (`modal app logs <app ID>`, printed
+at launch).
 
 Usage:
     uv run python -m entrypoints.modal.calibration \

@@ -74,7 +74,8 @@ acceptance and detection rates from the calibration.
 ## How it went
 
 TODO: learning curves, what changed the results, and what did not work. In
-float32, batch 64 does not fit in 80 GB, so training uses batch 32.
+float32, batch 64 does not fit in 80 GB, so `full_b32` trained with batch
+32; the later runs use batch 64 in bfloat16.
 
 ## Failure modes
 
