@@ -44,21 +44,31 @@ Follow a job with `uv run modal app logs <app>`.
    uv run modal volume put cad-data challenge/gallery /gallery
    ```
 
-2. Train. The job preprocesses the STEP files that have no `.npz` yet, trains,
-   then fits the `NO_MATCH` threshold on the validation split and writes it
-   into `best.pt`. Everything goes to `/data/runs/full_b32`.
+2. Add negative parts (once): copies `labels/train.csv` to
+   `labels/train_augmented.csv` and adds 20% of the gallery parts that are in
+   neither `train.csv` nor `test.csv`, as rows with an empty `drawing_id`.
+   Training uses them only as wrong parts for the drawings.
+
+   ```bash
+   uv run python -m entrypoints.modal.augmentation --config configs/modal/augment.yml
+   ```
+
+3. Train on `train_augmented.csv`. The job preprocesses the STEP files that
+   have no `.npz` yet, trains, then fits the `NO_MATCH` threshold on the
+   validation split and writes it into `best.pt`. Everything goes to
+   `/data/runs/full_b64_neg20`.
 
    ```bash
    uv run python -m entrypoints.modal.training --config configs/modal/train.yml
    ```
 
-3. Optional: TensorBoard on all the runs in `/data/runs` (prints a URL):
+4. Optional: TensorBoard on all the runs in `/data/runs` (prints a URL):
 
    ```bash
    uv run modal deploy src/entrypoints/modal/tensorboard_app.py
    ```
 
-4. Test metrics on `labels/test.csv`, ranking the whole gallery (in the logs
+5. Test metrics on `labels/test.csv`, ranking the whole gallery (in the logs
    and in TensorBoard, run `full_b32/test/best_test_full_gallery`). Add
    `--full_gallery false` to rank only the test parts (run `best_test`):
 
@@ -66,7 +76,7 @@ Follow a job with `uv run modal app logs <app>`.
    uv run python -m entrypoints.modal.testing --config configs/modal/test.yml
    ```
 
-5. Predictions on the full gallery, then download them:
+6. Predictions on the full gallery, then download them:
 
    ```bash
    uv run python -m entrypoints.modal.inference --config configs/modal/infer.yml --input /data/drawings/test --output /data/runs/full_b32/predictions/predictions_test.csv
@@ -78,11 +88,6 @@ Follow a job with `uv run modal app logs <app>`.
 Other jobs: `entrypoints.modal.preprocessing` (gallery preprocessing only)
 and `entrypoints.modal.calibration` (fits the threshold of any checkpoint on
 a labels CSV; use drawings the model did not train on).
-
-`entrypoints.modal.augmentation` runs once, before training
-(`configs/modal/augment.yml`). It copies a labels CSV and adds a random share
-of the gallery parts that are not in the training or test labels, one row per
-part with an empty `drawing_id`.
 
 ## Configuration
 

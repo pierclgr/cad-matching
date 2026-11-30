@@ -39,6 +39,11 @@
   copies of the same part are positives, never negatives. The 3,975 drawings
   are split 3,378 / 597 by part group, so validation parts are unseen, like
   the test set. 20 epochs; the best epoch is chosen by validation top-1.
+- **Negative parts:** 20% of the unlabelled gallery parts (1,782, never
+  test parts) are added to the training batches with no drawing, only as
+  wrong parts for the drawings. The held-out parts are hidden among the
+  unlabelled parts, so about 20% of them may be among these negatives: the
+  model sees their geometry, never with a drawing.
 - **`NO_MATCH`:** each validation drawing is scored twice, with its part in
   the candidates and with all its copies hidden. The cutoff on the best score
   that separates the two cases best is saved in the checkpoint. Below it,

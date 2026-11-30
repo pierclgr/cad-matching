@@ -1,10 +1,12 @@
 # Training run (Modal: container paths; relative = from /data)
 # Override any field: --epochs 30 --model.lora_rank 8
 data:
-  labels: /data/labels/train.csv
+  # train.csv plus negative parts (rows with no drawing), from
+  # entrypoints.modal.augmentation
+  labels: /data/labels/train_augmented.csv
   drawings_dir: /data/drawings/train
   geometry_dir: /data/gallery/preprocessed
-output_dir: /data/runs/full_b64
+output_dir: /data/runs/full_b64_neg20
 # STEP files without an .npz in data.geometry_dir are preprocessed into it
 # before training (null: no preprocessing)
 preprocessing:

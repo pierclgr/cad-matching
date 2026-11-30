@@ -20,7 +20,7 @@ from calibration.calibrate import (
 from config.common import DataConfig
 from config.training import TrainConfig
 from model.build import build_encoders
-from training.dataset import PairDataset, read_labels
+from training.dataset import PairDataset, read_labels, read_negative_parts
 from training.loss import SymmetricInfoNCELoss
 from training.optimization import build_optimizer, build_scheduler
 from training.split import split_by_group
@@ -74,16 +74,21 @@ def run_training(
     train_labels, validation_labels = split_by_group(
         labels, config.split.validation_fraction, config.seed
     )
+    # parts with no drawing (labels CSV rows with an empty drawing_id): only
+    # negatives, in the training set
+    negative_parts: list[str] = read_negative_parts(data.labels)
     logger.info(
-        "%d train drawings, %d validation drawings",
+        "%d train drawings, %d validation drawings, %d negative parts",
         len(train_labels),
         len(validation_labels),
+        len(negative_parts),
     )
     train_set: PairDataset = PairDataset(
         train_labels,
         data.drawings_dir,
         data.geometry_dir,
         config.model.image_size,
+        negative_parts=negative_parts,
     )
     validation_set: PairDataset = PairDataset(
         validation_labels,

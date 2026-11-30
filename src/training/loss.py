@@ -1,9 +1,10 @@
 """Symmetric multi-positive InfoNCE loss with a learnable temperature.
 
-For a batch of B (drawing, part) pairs, the similarity table S[i, j] (drawing i
-vs part j) is divided by the temperature. Each drawing must find its part
-among the B parts (rows), and each part its drawing among the B drawings
-(columns); the two losses are averaged.
+For a batch of B parts and their drawings, the similarity table S[i, j]
+(drawing i vs part j) is divided by the temperature. Each drawing must find
+its part among the B parts (rows), and each part its drawing among the
+drawings (columns); the two losses are averaged. A negative part has no
+drawing: it is only a wrong part for every drawing, and has no column loss.
 
 Items with the same group id show the same part, so every pair between them
 is a positive, never a negative. Each row (and column) loss is
@@ -50,23 +51,34 @@ class SymmetricInfoNCELoss(nn.Module):
         drawings: torch.Tensor,
         parts: torch.Tensor,
         group_ids: torch.Tensor,
+        has_drawing: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Computes the loss of a batch.
 
         Args:
-            drawings: (B, D) unit drawing embeddings.
-            parts: (B, D) unit part embeddings; parts[i] matches drawings[i].
-            group_ids: (B,) part group of each pair (same group = same part).
+            drawings: (N, D) unit embeddings of the drawings of the parts
+                with `has_drawing`, in batch order.
+            parts: (B, D) unit part embeddings.
+            group_ids: (B,) part group of each part (same group = same part).
+            has_drawing: (B,) False for a negative part (None: all True).
 
         Returns:
             Scalar loss.
         """
         logits: torch.Tensor = drawings @ parts.T / self.temperature
         group_ids = group_ids.to(logits.device)
-        positives: torch.Tensor = group_ids[:, None] == group_ids[None, :]
+        has_drawing = (
+            torch.ones_like(group_ids, dtype=torch.bool)
+            if has_drawing is None
+            else has_drawing.to(logits.device)
+        )
+        positives: torch.Tensor = (
+            group_ids[has_drawing][:, None] == group_ids[None, :]
+        )
         drawing_to_part: torch.Tensor = _multi_positive_nll(logits, positives)
+        # a negative part has no drawing to find, so no column loss
         part_to_drawing: torch.Tensor = _multi_positive_nll(
-            logits.T, positives.T
+            logits.T[has_drawing], positives.T[has_drawing]
         )
         return (drawing_to_part + part_to_drawing) / 2
 

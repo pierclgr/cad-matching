@@ -1,8 +1,9 @@
 """Training epochs and the full training run with validation.
 
 One step: batch -> both encoders -> contrastive loss -> backward -> gradient
-clipping -> optimizer step -> scheduler step. Training runs in float32, or
-with the encoders in bfloat16 autocast when `bf16` is set.
+clipping -> optimizer step -> scheduler step. The drawing encoder skips the
+negative parts, which have no drawing. Training runs in float32, or with the
+encoders in bfloat16 autocast when `bf16` is set.
 """
 
 import logging
@@ -64,7 +65,8 @@ def train_epoch(
     """Runs one training epoch and logs the metrics of every step.
 
     Args:
-        batches: batches of `PairDataset` items (pixels, geometry, group_id).
+        batches: batches of `PairDataset` items (pixels, geometry, group_id,
+            has_drawing).
         image_encoder: drawing encoder.
         cad_encoder: CAD encoder.
         loss_fn: contrastive loss with the learnable temperature.
@@ -88,8 +90,11 @@ def train_epoch(
     for step, batch in enumerate(batches, start=1):
         learning_rate: float = optimizer.param_groups[0]["lr"]
         start: float = time.perf_counter()
+        has_drawing: torch.Tensor = batch["has_drawing"]
         with torch.autocast(device.type, torch.bfloat16, enabled=bf16):
-            drawings: torch.Tensor = image_encoder(batch["pixels"])
+            drawings: torch.Tensor = image_encoder(
+                batch["pixels"][has_drawing]
+            )
             _synchronize(device)
             cad_start: float = time.perf_counter()
             parts: torch.Tensor = cad_encoder(batch["geometry"])
@@ -97,7 +102,7 @@ def train_epoch(
         cad_seconds: float = time.perf_counter() - cad_start
         # loss in float32 (a no-op without bf16)
         loss: torch.Tensor = loss_fn(
-            drawings.float(), parts.float(), batch["group_id"]
+            drawings.float(), parts.float(), batch["group_id"], has_drawing
         )
 
         optimizer.zero_grad(set_to_none=True)

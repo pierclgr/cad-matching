@@ -19,9 +19,8 @@ import random
 from config.augmentation import AugmentationConfig
 from config.common import parse_config
 from entrypoints.common import LOG_FORMAT
-from training.dataset import read_labels
+from training.dataset import NO_DRAWING, read_labels
 
-NO_DRAWING: str = ""  # drawing_id of an added part
 STEP_PATTERN: str = "*.step"  # gallery files, one per part
 
 logger: logging.Logger = logging.getLogger(__name__)
