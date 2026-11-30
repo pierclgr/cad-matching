@@ -1,9 +1,10 @@
 """NO_MATCH threshold: below it, the best part of a drawing is not trusted.
 
-Each labelled drawing is scored against the parts of all the labelled
-drawings twice: once with its correct parts (match present), once with all
-of them hidden (match missing). The cutoff that best separates the two kinds
-of scores goes into a "calibration" section of the checkpoint.
+Each labelled drawing is scored against every part of the gallery, as at
+inference, twice: once with its correct parts (match present), once with all
+of them hidden (match missing), as in a gallery where the part was removed.
+The cutoff that best separates the two kinds of scores goes into a
+"calibration" section of the checkpoint.
 """
 
 import csv
@@ -18,7 +19,12 @@ from tempfile import NamedTemporaryFile
 import torch
 
 from config.common import LoaderConfig
-from model.retrieval import embed_drawings, embed_poses, score_parts
+from model.retrieval import (
+    embed_drawings,
+    embed_poses,
+    gallery_part_ids,
+    score_parts,
+)
 from training.checkpointing import load_checkpoint
 
 NO_MATCH: str = "NO_MATCH"  # prediction when the part is not in the gallery
@@ -104,6 +110,75 @@ class NoMatchThreshold:
         return rankings
 
 
+def load_threshold(contents: dict, checkpoint: Path) -> NoMatchThreshold:
+    """Reads the NO_MATCH threshold of a loaded checkpoint.
+
+    Args:
+        contents: checkpoint contents, from `load_checkpoint`.
+        checkpoint: checkpoint path, for the error message.
+
+    Returns:
+        The threshold.
+
+    Raises:
+        ValueError: if the checkpoint has no calibration.
+    """
+    if CALIBRATION_KEY not in contents:
+        raise ValueError(
+            f"checkpoint has no NO_MATCH threshold: {checkpoint} "
+            "(run calibration on it first)"
+        )
+    return NoMatchThreshold(contents[CALIBRATION_KEY]["threshold"])
+
+
+def no_match_metrics(
+    threshold: NoMatchThreshold,
+    part_scores: torch.Tensor,
+    part_ids: list[str],
+    drawing_groups: torch.Tensor,
+    part_groups: torch.Tensor,
+    hidden_rows: Collection[int],
+) -> tuple[float, float]:
+    """Top-1 and MRR@10 of the predictions, with NO_MATCH as an answer.
+
+    The drawings of `hidden_rows` lose their part (every copy) from their
+    own candidates only, as in a gallery where the part was removed, so
+    NO_MATCH is their right answer. The other drawings keep their part, and
+    NO_MATCH is wrong for them. The predictions are ranked as at inference.
+
+    Args:
+        threshold: NO_MATCH cutoff of the checkpoint.
+        part_scores: (N, P) score of each candidate part for each drawing.
+        part_ids: id of each candidate part.
+        drawing_groups: (N,) part group of each drawing.
+        part_groups: (P,) part group of each candidate (-1: no drawing).
+        hidden_rows: drawings whose part is hidden.
+
+    Returns:
+        Top-1 accuracy and MRR@10.
+    """
+    hidden: set[int] = set(hidden_rows)
+    scores: torch.Tensor = part_scores.clone()
+    groups: list[int] = drawing_groups.tolist()
+    for row in hidden:
+        scores[row, part_groups == groups[row]] = -math.inf
+    part_group: dict[str, int] = dict(zip(part_ids, part_groups.tolist()))
+    top1: float = 0.0
+    reciprocal_ranks: float = 0.0
+    for row, ranked in enumerate(threshold.rank(scores, part_ids)):
+        hits: list[bool] = [
+            name == NO_MATCH
+            if row in hidden
+            else part_group.get(name) == groups[row]
+            for name in ranked
+        ]
+        if True in hits:
+            rank: int = hits.index(True) + 1
+            top1 += rank == 1
+            reciprocal_ranks += 1 / rank
+    return top1 / len(groups), reciprocal_ranks / len(groups)
+
+
 def read_calibration_labels(path: Path) -> dict[str, set[str]]:
     """Reads the drawings and their matching part ids from a labels CSV.
 
@@ -157,23 +232,29 @@ def calibrate_checkpoint(
         checkpoint: epoch_XXX.pt or best.pt.
         labels: drawing_id -> ids of all the copies of its part.
         drawings_dir: drawing PNGs of the labels.
-        geometry_dir: preprocessed part .npz files.
+        geometry_dir: preprocessed gallery .npz files, all candidates.
         loader: batching of the encoders.
         device: device the encoders run on.
 
     Returns:
-        The threshold, the candidate part ids and the calibration metrics.
+        The threshold, the number of candidate parts and the calibration
+        metrics.
 
     Raises:
-        ValueError: if a drawing has no candidate left once its parts are
-            hidden, a drawing PNG is missing, or a part has no pose or a
-            non-finite score.
+        ValueError: if the gallery has no preprocessed part, a drawing has
+            no candidate left once its parts are hidden, a drawing PNG is
+            missing, or a part has no pose or a non-finite score.
         FileNotFoundError: if a listed part has no preprocessed .npz.
     """
-    part_ids: list[str] = sorted(set().union(*labels.values()))
+    part_ids: list[str] = gallery_part_ids(geometry_dir)
     column: dict[str, int] = {
         part: index for index, part in enumerate(part_ids)
     }
+    for part_id in set().union(*labels.values()):
+        if part_id not in column:
+            raise FileNotFoundError(
+                f"preprocessed CAD part is missing: {part_id}"
+            )
     # hidden[i, j]: part j is a correct part of drawing i
     hidden: torch.Tensor = torch.zeros(
         len(labels), len(part_ids), dtype=torch.bool
@@ -189,11 +270,6 @@ def calibrate_checkpoint(
     for path in paths:
         if not path.is_file():
             raise ValueError(f"drawing PNG not found: {path}")
-    for part_id in part_ids:
-        if not (geometry_dir / f"{part_id}.npz").is_file():
-            raise FileNotFoundError(
-                f"preprocessed CAD part is missing: {part_id}"
-            )
 
     image_encoder, cad_encoder, _, model, _ = load_checkpoint(
         checkpoint, device
@@ -226,7 +302,7 @@ def calibrate_checkpoint(
     count: int = len(labels)
     return {
         "threshold": threshold.value,
-        "candidate_ids": part_ids,
+        "num_candidates": len(part_ids),
         "num_drawings": count,
         "match_present_acceptance": accepted / count,
         "match_missing_recall": rejected / count,

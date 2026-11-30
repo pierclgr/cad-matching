@@ -1,6 +1,6 @@
 """Fits the NO_MATCH threshold of a checkpoint and adds it to the checkpoint.
 
-Each drawing of the CSV is scored against the parts listed in the same CSV.
+Each drawing of the CSV is scored against every part of the gallery.
 The given checkpoint file is updated with a "calibration" section.
 
 Usage:

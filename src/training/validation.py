@@ -6,8 +6,9 @@ Three metrics:
     mrr10  mean reciprocal rank of the first correct part in the top 10
 
 Retrieval ranks each validation drawing against the parts of the validation
-set only (every copy, every candidate pose). A part scores its best pose, and
-any copy of the drawing's part counts as correct.
+set (every copy, every candidate pose), or against given candidates such as
+the whole gallery. A part scores its best pose, and any copy of the drawing's
+part counts as correct.
 """
 
 from dataclasses import dataclass
@@ -33,6 +34,17 @@ class ValidationMetrics:
     loss: float  # contrastive loss on the validation pairs
     top1: float  # top-1 accuracy of the retrieval
     mrr10: float  # mean reciprocal rank over the top 10
+
+
+@dataclass(frozen=True)
+class DatasetScores:
+    """Loss and retrieval scores of the drawings of a dataset."""
+
+    loss: float  # mean contrastive loss on the pairs
+    scores: torch.Tensor  # (N, P) score of each candidate for each drawing
+    part_ids: list[str]  # id of each candidate part
+    drawing_groups: torch.Tensor  # (N,) part group of each drawing
+    part_groups: torch.Tensor  # (P,) group of each candidate (-1: none)
 
 
 def retrieval_metrics(
@@ -62,18 +74,18 @@ def retrieval_metrics(
 
 
 @torch.no_grad()
-def validate(
+def score_dataset(
     dataset: PairDataset,
     image_encoder: DinoEncoder,
     cad_encoder: CADEncoder,
     loss_fn: SymmetricInfoNCELoss,
     loader: LoaderConfig,
     candidates: list[str] | None = None,
-) -> ValidationMetrics:
-    """Computes the validation loss, top-1 and MRR@10.
+) -> DatasetScores:
+    """Computes the loss and scores every drawing against the candidates.
 
     Args:
-        dataset: validation pairs, built with `deterministic=True`.
+        dataset: labelled pairs, built with `deterministic=True`.
         image_encoder: drawing encoder.
         cad_encoder: CAD encoder.
         loss_fn: contrastive loss (its current temperature is used).
@@ -83,7 +95,7 @@ def validate(
             correct.
 
     Returns:
-        The validation metrics.
+        The loss and the scores, with the groups of drawings and parts.
     """
     image_encoder.eval()
     cad_encoder.eval()
@@ -110,15 +122,45 @@ def validate(
     poses, pose_parts = embed_poses(
         cad_encoder, part_ids, dataset.geometry_dir, loader
     )
-    scores: torch.Tensor = score_parts(
-        torch.cat(drawing_batches), poses, pose_parts, len(part_ids)
+    return DatasetScores(
+        loss=loss_sum / len(dataset),
+        scores=score_parts(
+            torch.cat(drawing_batches), poses, pose_parts, len(part_ids)
+        ),
+        part_ids=part_ids,
+        drawing_groups=torch.tensor(dataset.group_ids),
+        # group -1 matches no drawing
+        part_groups=torch.tensor(
+            [part_group.get(part_id, -1) for part_id in part_ids]
+        ),
+    )
+
+
+def validate(
+    dataset: PairDataset,
+    image_encoder: DinoEncoder,
+    cad_encoder: CADEncoder,
+    loss_fn: SymmetricInfoNCELoss,
+    loader: LoaderConfig,
+    candidates: list[str] | None = None,
+) -> ValidationMetrics:
+    """Computes the validation loss, top-1 and MRR@10.
+
+    Args:
+        dataset: validation pairs, built with `deterministic=True`.
+        image_encoder: drawing encoder.
+        cad_encoder: CAD encoder.
+        loss_fn: contrastive loss (its current temperature is used).
+        loader: batching of the pairs and of the poses.
+        candidates: parts to rank (None: every copy of the dataset parts).
+
+    Returns:
+        The validation metrics.
+    """
+    scored: DatasetScores = score_dataset(
+        dataset, image_encoder, cad_encoder, loss_fn, loader, candidates
     )
     top1, mrr10 = retrieval_metrics(
-        scores,
-        torch.tensor(dataset.group_ids),
-        # group -1 matches no drawing
-        torch.tensor([part_group.get(part_id, -1) for part_id in part_ids]),
+        scored.scores, scored.drawing_groups, scored.part_groups
     )
-    return ValidationMetrics(
-        loss=loss_sum / len(dataset), top1=top1, mrr10=mrr10
-    )
+    return ValidationMetrics(loss=scored.loss, top1=top1, mrr10=mrr10)

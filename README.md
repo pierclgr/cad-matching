@@ -72,8 +72,12 @@ URL and the app ID (`ap-…`): follow the job on that page or with
    ```
 
 5. Test metrics on `labels/test.csv`, ranking the whole gallery (in the logs
-   and in TensorBoard, run `full_b32/test/best_test_full_gallery`). Add
-   `--full_gallery false` to rank only the test parts (run `best_test`):
+   and in TensorBoard, run `full_b64_neg20/test/best_test_full_gallery`). Add
+   `--full_gallery false` to rank only the test parts (run `best_test`).
+   With `no_match_fraction: 0.2`, 20% of the drawings also lose their part
+   from their own candidates (no file is deleted), and top-1 and MRR@10 are
+   computed again with `NO_MATCH` as their right answer, using the cutoff in
+   the checkpoint (`top1_no_match_20`, `mrr10_no_match_20`):
 
    ```bash
    uv run python -m entrypoints.modal.testing --config configs/modal/test.yml
@@ -82,10 +86,10 @@ URL and the app ID (`ap-…`): follow the job on that page or with
 6. Predictions on the full gallery, then download them:
 
    ```bash
-   uv run python -m entrypoints.modal.inference --config configs/modal/infer.yml --input /data/drawings/test --output /data/runs/full_b32/predictions/predictions_test.csv
-   uv run python -m entrypoints.modal.inference --config configs/modal/infer.yml --input /data/drawings/heldout --output /data/runs/full_b32/predictions/predictions_heldout.csv
-   uv run modal volume get cad-data /runs/full_b32/predictions/predictions_test.csv .
-   uv run modal volume get cad-data /runs/full_b32/predictions/predictions_heldout.csv .
+   uv run python -m entrypoints.modal.inference --config configs/modal/infer.yml --input /data/drawings/test --output /data/runs/full_b64_neg20/predictions/predictions_test.csv
+   uv run python -m entrypoints.modal.inference --config configs/modal/infer.yml --input /data/drawings/heldout --output /data/runs/full_b64_neg20/predictions/predictions_heldout.csv
+   uv run modal volume get cad-data /runs/full_b64_neg20/predictions/predictions_test.csv .
+   uv run modal volume get cad-data /runs/full_b64_neg20/predictions/predictions_heldout.csv .
    ```
 
 Other jobs: `entrypoints.modal.preprocessing` (gallery preprocessing only)
@@ -122,14 +126,14 @@ with `--data.labels challenge/labels/train_augmented.csv`.
 | Preprocess 13,988 STEP files | Modal CPU, up to 100 × 1 vCPU | 3.6 min |
 | Copy the data to the GPU job | Modal A100 job | 22 s |
 | Train 20 epochs, `full_b32` (batch 32, float32) | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~1 h 50 min |
-| Train 20 epochs, `full_b64_neg20` (batch 64, bfloat16) | same | TODO |
+| Train 20 epochs, `full_b64_neg20` (batch 64, bfloat16) | same | ~1 h 7 min |
 | `NO_MATCH` calibration (597 drawings) | same | TODO |
 | Test (1,104 drawings) | same | TODO |
 | Inference, test (1,104) and held-out (1,748) | same | TODO |
 
 In `full_b32`, one epoch took about 5.5 min: 105 steps of 2.8 s, then 28 s
 of validation on its own parts. In `full_b64_neg20`, an epoch has about 80
-steps of about 1 s, then the validation on the whole gallery.
+steps of about 0.94 s, then 120 s of validation on the whole gallery.
 Starting the containers adds about 2 min before the preprocessing.
 Development and small checks ran on a MacBook Pro (Apple M3 Pro, 18 GB).
 

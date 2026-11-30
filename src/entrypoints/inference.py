@@ -18,7 +18,7 @@ from pathlib import Path
 
 import torch
 
-from calibration.calibrate import CALIBRATION_KEY, NO_MATCH, NoMatchThreshold
+from calibration.calibrate import NO_MATCH, NoMatchThreshold, load_threshold
 from config.common import parse_config
 from config.inference import InferenceConfig
 from entrypoints.common import setup_run
@@ -53,14 +53,7 @@ def infer(config: InferenceConfig) -> None:
     image_encoder, cad_encoder, _, model, contents = load_checkpoint(
         config.checkpoint, device
     )
-    if CALIBRATION_KEY not in contents:
-        raise ValueError(
-            f"checkpoint has no NO_MATCH threshold: {config.checkpoint} "
-            "(run calibration on it first)"
-        )
-    threshold: NoMatchThreshold = NoMatchThreshold(
-        contents[CALIBRATION_KEY]["threshold"]
-    )
+    threshold: NoMatchThreshold = load_threshold(contents, config.checkpoint)
     logger.info("NO_MATCH cutoff %.6f", threshold.value)
 
     part_ids: list[str] = gallery_part_ids(config.geometry_dir)

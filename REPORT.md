@@ -44,10 +44,11 @@
   wrong parts for the drawings. The held-out parts are hidden among the
   unlabelled parts, so about 20% of them may be among these negatives: the
   model sees their geometry, never with a drawing.
-- **`NO_MATCH`:** each validation drawing is scored twice, with its part in
-  the candidates and with all its copies hidden. The cutoff on the best score
-  that separates the two cases best is saved in the checkpoint. Below it,
-  `NO_MATCH` comes first, followed by the best parts.
+- **`NO_MATCH`:** each validation drawing is scored against the whole
+  gallery twice, with its part in the candidates and with all its copies
+  hidden, as in a gallery where the part was removed. The cutoff on the best
+  score that separates the two cases best is saved in the checkpoint. Below
+  it, `NO_MATCH` comes first, followed by the best parts.
 
 ## Metrics
 

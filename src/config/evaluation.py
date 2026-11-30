@@ -25,3 +25,16 @@ class TestConfig(EvaluationConfig):
 
     # rank every part in data.geometry_dir, not only the parts of the CSV
     full_gallery: bool = False
+    # share of the drawings whose part (every copy) is hidden from their
+    # candidates, so NO_MATCH is right; also scores the NO_MATCH cutoff of
+    # the checkpoint (None: no NO_MATCH scoring)
+    no_match_fraction: float | None = None
+    seed: int = 42  # seed of the drawings whose part is hidden
+
+    def __post_init__(self) -> None:
+        """Checks that the NO_MATCH share is in [0, 1]."""
+        fraction: float | None = self.no_match_fraction
+        if fraction is not None and not 0 <= fraction <= 1:
+            raise ValueError(
+                f"no_match_fraction must be in [0, 1], got {fraction}"
+            )

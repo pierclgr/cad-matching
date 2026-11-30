@@ -4,6 +4,9 @@ data:
   drawings_dir: challenge/drawings/test
   geometry_dir: data/gallery_preprocessed
 full_gallery: true  # false: rank only the CSV parts, not the whole gallery
+# share of drawings whose part is hidden, so NO_MATCH is right; uses the
+# NO_MATCH cutoff of the checkpoint (null: no NO_MATCH scoring)
+no_match_fraction: 0.2
 checkpoint: data/runs/full_b32/best.pt
 loader:
   batch_size: 32
