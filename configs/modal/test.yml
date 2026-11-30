@@ -1,0 +1,10 @@
+# Test run (Modal: container paths; relative = from /data)
+# Validation metrics of a checkpoint on a labels CSV
+data:
+  labels: /data/labels/test.csv
+  drawings_dir: /data/drawings/test
+  geometry_dir: /data/gallery/preprocessed
+checkpoint: /data/runs/full_b32/best.pt
+loader:
+  batch_size: 32
+  num_workers: 8

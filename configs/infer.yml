@@ -1,0 +1,8 @@
+# Inference run (local paths): the checkpoint must be calibrated
+input: challenge/drawings/heldout  # one PNG or a folder of PNGs
+geometry_dir: data/gallery_preprocessed
+checkpoint: data/runs/full_b32/best.pt
+output: prediction.csv
+loader:
+  batch_size: 32
+  num_workers: 8

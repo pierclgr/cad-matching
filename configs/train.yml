@@ -1,0 +1,43 @@
+# Training run (local paths). Override any field: --epochs 30 --model.lora_rank 8
+data:
+  labels: challenge/labels/train.csv
+  drawings_dir: challenge/drawings/train
+  geometry_dir: data/gallery_preprocessed
+output_dir: data/runs/full_b32
+# STEP files without an .npz in data.geometry_dir are preprocessed into it
+# before training (null: no preprocessing)
+preprocessing:
+  input: challenge/gallery
+  workers: null  # local processes (null: all CPU cores)
+model:
+  image_backbone: base
+  cad_backbone: base
+  lora_rank: 16
+  lora_alpha: 32
+  lora_dropout: 0.1
+  shared_dim: 256
+  image_size: 768
+optimizer:
+  learning_rate: 1.0e-4
+  weight_decay: 0.01
+  temperature_learning_rate: 1.0e-3
+  warmup_fraction: 0.1
+  gradient_clip_norm: 1.0
+loss:
+  initial_temperature: 0.07
+  min_temperature: 0.05
+  max_temperature: 1.0
+split:
+  validation_fraction: 0.15
+seed: 42  # split, initial weights, batch order, random poses, dropout
+loader:
+  batch_size: 32
+  num_workers: 8
+epochs: 20
+# validation metrics: val/loss, val/top1 or val/mrr10
+best_metric: val/top1  # null: no best.pt
+early_stopping_metric: null  # null: no early stopping
+patience: 5
+# NO_MATCH calibration on the validation set at the end
+calibration:
+  checkpoint: best  # best (needs best_metric) or last

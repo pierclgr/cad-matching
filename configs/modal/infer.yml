@@ -1,0 +1,9 @@
+# Inference run (Modal: container paths; relative = from /data)
+# The checkpoint must be calibrated
+input: /data/drawings/heldout  # one PNG or a folder of PNGs
+geometry_dir: /data/gallery/preprocessed
+checkpoint: /data/runs/full_b32/best.pt
+output: /data/runs/full_b32/predictions/prediction.csv
+loader:
+  batch_size: 32
+  num_workers: 8

@@ -1,5 +1,9 @@
 test/
+/tests/
 challenge/
 
 .DS_Store
 __pycache__/
+.idea/
+data/
+.venv/

@@ -1,0 +1,4 @@
+# Geometry preprocessing (local paths): one .npz per STEP file
+input: challenge/gallery  # one STEP file or a folder of STEP files
+output_dir: data/gallery_preprocessed
+workers: null  # local processes (null: all CPU cores)

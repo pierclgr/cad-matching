@@ -1,0 +1,82 @@
+"""Symmetric multi-positive InfoNCE loss with a learnable temperature.
+
+For a batch of B (drawing, part) pairs, the similarity table S[i, j] (drawing i
+vs part j) is divided by the temperature. Each drawing must find its part
+among the B parts (rows), and each part its drawing among the B drawings
+(columns); the two losses are averaged.
+
+Items with the same group id show the same part, so every pair between them
+is a positive, never a negative. Each row (and column) loss is
+-log(sum of softmax probabilities over all its positives). With one positive
+per row it is the CLIP / MM-CAD symmetric InfoNCE.
+
+The temperature setup follows MM-CAD stage 1: log-parametrized, with its
+start value and clamp limits from `LossConfig`.
+"""
+
+import math
+
+import torch
+import torch.nn as nn
+
+from config.training import LossConfig
+
+
+class SymmetricInfoNCELoss(nn.Module):
+    """Symmetric InfoNCE over a batch, with positives given by group ids."""
+
+    def __init__(self, config: LossConfig) -> None:
+        """Sets the learnable temperature.
+
+        Args:
+            config: start value and clamp limits of the temperature.
+        """
+        super().__init__()
+        self.config: LossConfig = config
+        # log of the temperature, so the temperature stays positive
+        self.log_temperature: nn.Parameter = nn.Parameter(
+            torch.tensor(math.log(config.initial_temperature))
+        )
+
+    @property
+    def temperature(self) -> torch.Tensor:
+        """Current temperature, clamped to the config limits."""
+        return self.log_temperature.exp().clamp(
+            self.config.min_temperature, self.config.max_temperature
+        )
+
+    def forward(
+        self,
+        drawings: torch.Tensor,
+        parts: torch.Tensor,
+        group_ids: torch.Tensor,
+    ) -> torch.Tensor:
+        """Computes the loss of a batch.
+
+        Args:
+            drawings: (B, D) unit drawing embeddings.
+            parts: (B, D) unit part embeddings; parts[i] matches drawings[i].
+            group_ids: (B,) part group of each pair (same group = same part).
+
+        Returns:
+            Scalar loss.
+        """
+        logits: torch.Tensor = drawings @ parts.T / self.temperature
+        group_ids = group_ids.to(logits.device)
+        positives: torch.Tensor = group_ids[:, None] == group_ids[None, :]
+        drawing_to_part: torch.Tensor = _multi_positive_nll(logits, positives)
+        part_to_drawing: torch.Tensor = _multi_positive_nll(
+            logits.T, positives.T
+        )
+        return (drawing_to_part + part_to_drawing) / 2
+
+
+def _multi_positive_nll(
+    logits: torch.Tensor, positives: torch.Tensor
+) -> torch.Tensor:
+    """Mean over rows of -log(softmax probability mass on its positives)."""
+    all_pairs: torch.Tensor = torch.logsumexp(logits, dim=1)
+    positive_pairs: torch.Tensor = torch.logsumexp(
+        logits.masked_fill(~positives, float("-inf")), dim=1
+    )
+    return (all_pairs - positive_pairs).mean()

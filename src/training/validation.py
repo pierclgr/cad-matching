@@ -1,0 +1,117 @@
+"""Validation after each epoch, on the validation set only.
+
+Three metrics:
+    loss   contrastive loss on the validation pairs (first copy, pose 0)
+    top1   share of validation drawings whose first ranked part is correct
+    mrr10  mean reciprocal rank of the first correct part in the top 10
+
+Retrieval ranks each validation drawing against the parts of the validation
+set only (every copy, every candidate pose). A part scores its best pose, and
+any copy of the drawing's part counts as correct.
+"""
+
+from dataclasses import dataclass
+
+import torch
+from torch.utils.data import DataLoader
+
+from config.common import LoaderConfig
+from model.encoders.cad import CADEncoder
+from model.encoders.image import DinoEncoder
+from model.retrieval import embed_poses, score_parts
+from training.dataset import PairDataset
+from training.loss import SymmetricInfoNCELoss
+
+TOP_K: int = 10  # ranks counted by the MRR
+METRIC_PREFIX: str = "val/"  # of the metric names in configs and TensorBoard
+
+
+@dataclass(frozen=True)
+class ValidationMetrics:
+    """Metrics of one validation round."""
+
+    loss: float  # contrastive loss on the validation pairs
+    top1: float  # top-1 accuracy of the retrieval
+    mrr10: float  # mean reciprocal rank over the top 10
+
+
+def retrieval_metrics(
+    part_scores: torch.Tensor,
+    drawing_groups: torch.Tensor,
+    part_groups: torch.Tensor,
+) -> tuple[float, float]:
+    """Ranks parts for each drawing and computes top-1 and MRR@10.
+
+    Args:
+        part_scores: (N, P) score of each part for each drawing.
+        drawing_groups: (N,) part group of each drawing.
+        part_groups: (P,) part group of each part.
+
+    Returns:
+        Top-1 accuracy and MRR@10.
+    """
+    ranked: torch.Tensor = part_scores.topk(
+        min(TOP_K, len(part_groups)), dim=1
+    ).indices
+    correct: torch.Tensor = part_groups[ranked] == drawing_groups[:, None]
+    first_correct: torch.Tensor = correct.float().argmax(dim=1)
+    reciprocal_rank: torch.Tensor = torch.where(
+        correct.any(dim=1), 1.0 / (first_correct + 1).float(), 0.0
+    )
+    return correct[:, 0].float().mean().item(), reciprocal_rank.mean().item()
+
+
+@torch.no_grad()
+def validate(
+    dataset: PairDataset,
+    image_encoder: DinoEncoder,
+    cad_encoder: CADEncoder,
+    loss_fn: SymmetricInfoNCELoss,
+    loader: LoaderConfig,
+) -> ValidationMetrics:
+    """Computes the validation loss, top-1 and MRR@10.
+
+    Args:
+        dataset: validation pairs, built with `deterministic=True`.
+        image_encoder: drawing encoder.
+        cad_encoder: CAD encoder.
+        loss_fn: contrastive loss (its current temperature is used).
+        loader: batching of the pairs and of the poses.
+
+    Returns:
+        The validation metrics.
+    """
+    image_encoder.eval()
+    cad_encoder.eval()
+    drawing_batches: list[torch.Tensor] = []
+    loss_sum: float = 0.0
+    for batch in DataLoader(
+        dataset, batch_size=loader.batch_size, num_workers=loader.num_workers
+    ):
+        drawings: torch.Tensor = image_encoder(batch["pixels"])
+        parts: torch.Tensor = cad_encoder(batch["geometry"])
+        loss: torch.Tensor = loss_fn(drawings, parts, batch["group_id"])
+        loss_sum += loss.item() * len(drawings)
+        drawing_batches.append(drawings.cpu())
+
+    # every copy of every validation part, with the group of its drawing
+    part_group: dict[str, int] = {
+        part_id: group
+        for copies, group in zip(dataset.part_ids, dataset.group_ids)
+        for part_id in copies
+    }
+    part_ids: list[str] = sorted(part_group)
+    poses, pose_parts = embed_poses(
+        cad_encoder, part_ids, dataset.geometry_dir, loader
+    )
+    scores: torch.Tensor = score_parts(
+        torch.cat(drawing_batches), poses, pose_parts, len(part_ids)
+    )
+    top1, mrr10 = retrieval_metrics(
+        scores,
+        torch.tensor(dataset.group_ids),
+        torch.tensor([part_group[part_id] for part_id in part_ids]),
+    )
+    return ValidationMetrics(
+        loss=loss_sum / len(dataset), top1=top1, mrr10=mrr10
+    )

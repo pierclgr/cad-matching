@@ -1,0 +1,9 @@
+# Test run (local paths): validation metrics of a checkpoint on a labels CSV
+data:
+  labels: challenge/labels/test.csv
+  drawings_dir: challenge/drawings/test
+  geometry_dir: data/gallery_preprocessed
+checkpoint: data/runs/full_b32/best.pt
+loader:
+  batch_size: 32
+  num_workers: 8

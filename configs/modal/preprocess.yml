@@ -1,0 +1,4 @@
+# Geometry preprocessing (Modal: container paths; relative = from /data)
+# Parallel containers; `workers` is not used on Modal
+input: /data/gallery  # one STEP file or a folder of STEP files
+output_dir: /data/gallery/preprocessed
