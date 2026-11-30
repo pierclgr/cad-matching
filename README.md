@@ -79,6 +79,11 @@ Other jobs: `entrypoints.modal.preprocessing` (gallery preprocessing only)
 and `entrypoints.modal.calibration` (fits the threshold of any checkpoint on
 a labels CSV; use drawings the model did not train on).
 
+`entrypoints.modal.augmentation` runs once, before training
+(`configs/modal/augment.yml`). It copies a labels CSV and adds a random share
+of the gallery parts that are not in the training or test labels, one row per
+part with an empty `drawing_id`.
+
 ## Configuration
 
 Every entrypoint takes `--config <file>.yml`, and any field can be changed on
