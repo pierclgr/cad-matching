@@ -69,6 +69,12 @@ class TrainConfig:
     early_stopping_metric: Metric | None = "val/mrr10"
     patience: int = 5  # epochs without improvement before early stopping
     limit: int | None = None  # use only the first N drawings (smoke runs)
+    # encoders in bfloat16 during training (about half the activation memory);
+    # weights, optimizer and loss stay in float32
+    bf16: bool = False
+    # validation ranks every part in data.geometry_dir, not only the
+    # validation parts (the val/ metrics become full-gallery scores)
+    full_gallery: bool = False
     calibration: TrainCalibrationConfig | None = None  # None: no calibration
 
     def __post_init__(self) -> None:

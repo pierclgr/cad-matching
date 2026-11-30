@@ -68,6 +68,7 @@ def validate(
     cad_encoder: CADEncoder,
     loss_fn: SymmetricInfoNCELoss,
     loader: LoaderConfig,
+    candidates: list[str] | None = None,
 ) -> ValidationMetrics:
     """Computes the validation loss, top-1 and MRR@10.
 
@@ -77,6 +78,9 @@ def validate(
         cad_encoder: CAD encoder.
         loss_fn: contrastive loss (its current temperature is used).
         loader: batching of the pairs and of the poses.
+        candidates: parts to rank, in `dataset.geometry_dir` (None: every
+            copy of the dataset parts). A part outside the dataset is never
+            correct.
 
     Returns:
         The validation metrics.
@@ -94,13 +98,15 @@ def validate(
         loss_sum += loss.item() * len(drawings)
         drawing_batches.append(drawings.cpu())
 
-    # every copy of every validation part, with the group of its drawing
+    # every copy of every dataset part, with the group of its drawing
     part_group: dict[str, int] = {
         part_id: group
         for copies, group in zip(dataset.part_ids, dataset.group_ids)
         for part_id in copies
     }
-    part_ids: list[str] = sorted(part_group)
+    part_ids: list[str] = (
+        sorted(part_group) if candidates is None else candidates
+    )
     poses, pose_parts = embed_poses(
         cad_encoder, part_ids, dataset.geometry_dir, loader
     )
@@ -110,7 +116,8 @@ def validate(
     top1, mrr10 = retrieval_metrics(
         scores,
         torch.tensor(dataset.group_ids),
-        torch.tensor([part_group[part_id] for part_id in part_ids]),
+        # group -1 matches no drawing
+        torch.tensor([part_group.get(part_id, -1) for part_id in part_ids]),
     )
     return ValidationMetrics(
         loss=loss_sum / len(dataset), top1=top1, mrr10=mrr10

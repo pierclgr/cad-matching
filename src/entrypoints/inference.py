@@ -22,10 +22,13 @@ from calibration.calibrate import CALIBRATION_KEY, NO_MATCH, NoMatchThreshold
 from config.common import parse_config
 from config.inference import InferenceConfig
 from entrypoints.common import setup_run
-from model.retrieval import embed_drawings, embed_poses, score_parts
+from model.retrieval import (
+    embed_drawings,
+    embed_poses,
+    gallery_part_ids,
+    score_parts,
+)
 from training.checkpointing import load_checkpoint
-
-PARTIAL_SUFFIX: str = ".partial"  # stem suffix of an unfinished .npz
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -60,13 +63,7 @@ def infer(config: InferenceConfig) -> None:
     )
     logger.info("NO_MATCH cutoff %.6f", threshold.value)
 
-    part_ids: list[str] = sorted(
-        path.stem
-        for path in config.geometry_dir.glob("*.npz")
-        if not path.stem.endswith(PARTIAL_SUFFIX)
-    )
-    if not part_ids:
-        raise ValueError(f"no preprocessed part in {config.geometry_dir}")
+    part_ids: list[str] = gallery_part_ids(config.geometry_dir)
     poses, pose_parts = embed_poses(
         cad_encoder, part_ids, config.geometry_dir, config.loader
     )

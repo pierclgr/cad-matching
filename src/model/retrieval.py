@@ -16,6 +16,8 @@ from config.common import LoaderConfig
 from model.encoders.cad import CADEncoder
 from model.encoders.image import DinoEncoder, PaddingResizeTransform
 
+PARTIAL_SUFFIX: str = ".partial"  # stem suffix of an unfinished .npz
+
 
 class _DrawingDataset(Dataset):
     """Drawing PNGs, as image encoder inputs."""
@@ -55,6 +57,22 @@ class _PoseDataset(Dataset):
         part_index, part_id, pose = self.entries[index]
         with np.load(self.geometry_dir / f"{part_id}.npz") as arrays:
             return CADEncoder.load_inputs(arrays, pose), part_index
+
+
+def gallery_part_ids(geometry_dir: Path) -> list[str]:
+    """Lists the preprocessed parts of a gallery folder, sorted.
+
+    Raises:
+        ValueError: if the folder holds no preprocessed part.
+    """
+    part_ids: list[str] = sorted(
+        path.stem
+        for path in geometry_dir.glob("*.npz")
+        if not path.stem.endswith(PARTIAL_SUFFIX)
+    )
+    if not part_ids:
+        raise ValueError(f"no preprocessed part in {geometry_dir}")
+    return part_ids
 
 
 @torch.no_grad()

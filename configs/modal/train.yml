@@ -4,7 +4,7 @@ data:
   labels: /data/labels/train.csv
   drawings_dir: /data/drawings/train
   geometry_dir: /data/gallery/preprocessed
-output_dir: /data/runs/full_b32
+output_dir: /data/runs/full_b64
 # STEP files without an .npz in data.geometry_dir are preprocessed into it
 # before training (null: no preprocessing)
 preprocessing:
@@ -31,13 +31,15 @@ split:
   validation_fraction: 0.15
 seed: 42  # split, initial weights, batch order, random poses, dropout
 loader:
-  batch_size: 32
+  batch_size: 64
   num_workers: 8
 epochs: 20
 # validation metrics: val/loss, val/top1 or val/mrr10
 best_metric: val/top1  # null: no best.pt
 early_stopping_metric: null  # null: no early stopping
 patience: 5
+full_gallery: true  # validation ranks the whole gallery, not only its parts
+bf16: true  # encoders in bfloat16 during training: batch 64 fits on the A100
 # NO_MATCH calibration on the validation set at the end
 calibration:
   checkpoint: best  # best (needs best_metric) or last

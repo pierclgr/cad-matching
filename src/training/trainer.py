@@ -1,7 +1,8 @@
 """Training epochs and the full training run with validation.
 
 One step: batch -> both encoders -> contrastive loss -> backward -> gradient
-clipping -> optimizer step -> scheduler step. Training runs in float32.
+clipping -> optimizer step -> scheduler step. Training runs in float32, or
+with the encoders in bfloat16 autocast when `bf16` is set.
 """
 
 import logging
@@ -18,6 +19,7 @@ from torch.utils.tensorboard import SummaryWriter
 from config.training import TrainConfig
 from model.encoders.cad import CADEncoder
 from model.encoders.image import DinoEncoder
+from model.retrieval import gallery_part_ids
 from training.checkpointing import MetricTracker, save_checkpoint
 from training.dataset import PairDataset
 from training.loss import SymmetricInfoNCELoss
@@ -57,6 +59,7 @@ def train_epoch(
     max_grad_norm: float,
     writer: SummaryWriter,
     first_step: int,
+    bf16: bool,
 ) -> tuple[float, int]:
     """Runs one training epoch and logs the metrics of every step.
 
@@ -70,6 +73,7 @@ def train_epoch(
         max_grad_norm: max global norm of the gradients.
         writer: TensorBoard writer of the step metrics.
         first_step: global step number of the epoch's first step.
+        bf16: run the encoders in bfloat16 autocast.
 
     Returns:
         Mean loss over the epoch, and the number of steps it ran.
@@ -84,13 +88,17 @@ def train_epoch(
     for step, batch in enumerate(batches, start=1):
         learning_rate: float = optimizer.param_groups[0]["lr"]
         start: float = time.perf_counter()
-        drawings: torch.Tensor = image_encoder(batch["pixels"])
-        _synchronize(device)
-        cad_start: float = time.perf_counter()
-        parts: torch.Tensor = cad_encoder(batch["geometry"])
-        _synchronize(device)
+        with torch.autocast(device.type, torch.bfloat16, enabled=bf16):
+            drawings: torch.Tensor = image_encoder(batch["pixels"])
+            _synchronize(device)
+            cad_start: float = time.perf_counter()
+            parts: torch.Tensor = cad_encoder(batch["geometry"])
+            _synchronize(device)
         cad_seconds: float = time.perf_counter() - cad_start
-        loss: torch.Tensor = loss_fn(drawings, parts, batch["group_id"])
+        # loss in float32 (a no-op without bf16)
+        loss: torch.Tensor = loss_fn(
+            drawings.float(), parts.float(), batch["group_id"]
+        )
 
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
@@ -136,6 +144,7 @@ def fit(
     directory. Every epoch is saved as epoch_XXX.pt. When enabled, best.pt is
     a copy of the epoch with the best `best_metric`, and training stops early
     after `patience` epochs without improvement of `early_stopping_metric`.
+    With `full_gallery`, validation ranks every gallery part.
 
     Args:
         train_loader: training batches.
@@ -146,7 +155,8 @@ def fit(
         optimizer: optimizer of the trainable weights.
         scheduler: learning-rate schedule, stepped once per batch.
         config: settings of the run (epochs, output directory, gradient
-            clipping, best and early stopping, validation batches, model).
+            clipping, best and early stopping, validation candidates and
+            batches, model).
         on_epoch_end: called with the epoch number after its checkpoints are
             written (e.g. to commit a Modal volume).
 
@@ -154,6 +164,14 @@ def fit(
         The number of the last epoch that ran.
     """
     config.output_dir.mkdir(parents=True, exist_ok=True)
+    candidates: list[str] | None = (
+        gallery_part_ids(config.data.geometry_dir)
+        if config.full_gallery
+        else None
+    )
+    if candidates is not None:
+        logger.info("validation against the whole gallery (%d parts)",
+                    len(candidates))
     best: MetricTracker | None = (
         MetricTracker(config.best_metric) if config.best_metric else None
     )
@@ -175,6 +193,7 @@ def fit(
             config.optimizer.gradient_clip_norm,
             writer,
             global_step,
+            config.bf16,
         )
         global_step += steps
         validation_start: float = time.perf_counter()
@@ -184,6 +203,7 @@ def fit(
             cad_encoder,
             loss_fn,
             config.loader,
+            candidates,
         )
         validation_seconds: float = time.perf_counter() - validation_start
         writer.add_scalar("train/epoch_loss", train_loss, epoch)

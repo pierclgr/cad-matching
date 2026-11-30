@@ -3,6 +3,7 @@ data:
   labels: challenge/labels/test.csv
   drawings_dir: challenge/drawings/test
   geometry_dir: data/gallery_preprocessed
+full_gallery: true  # false: rank only the CSV parts, not the whole gallery
 checkpoint: data/runs/full_b32/best.pt
 loader:
   batch_size: 32

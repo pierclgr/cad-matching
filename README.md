@@ -58,8 +58,9 @@ Follow a job with `uv run modal app logs <app>`.
    uv run modal deploy src/entrypoints/modal/tensorboard_app.py
    ```
 
-4. Test metrics on `labels/test.csv` (in the logs and in TensorBoard, run
-   `full_b32/test/best_test`):
+4. Test metrics on `labels/test.csv`, ranking the whole gallery (in the logs
+   and in TensorBoard, run `full_b32/test/best_test_full_gallery`). Add
+   `--full_gallery false` to rank only the test parts (run `best_test`):
 
    ```bash
    uv run python -m entrypoints.modal.testing --config configs/modal/test.yml

@@ -17,3 +17,11 @@ class EvaluationConfig:
     data: DataConfig  # labelled drawings and the preprocessed gallery
     checkpoint: Path  # epoch_XXX.pt or best.pt
     loader: LoaderConfig = field(default_factory=LoaderConfig)
+
+
+@dataclass
+class TestConfig(EvaluationConfig):
+    """Checkpoint, labelled drawings and the candidate parts of a test."""
+
+    # rank every part in data.geometry_dir, not only the parts of the CSV
+    full_gallery: bool = False
