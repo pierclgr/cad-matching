@@ -90,11 +90,8 @@ for None, and `--print_config` to see the final config.
 
 | Step | Hardware | Time |
 |---|---|---|
-| Upload the data (9.2 GB) | home network | 3.4 min |
-| Preprocess 13,988 STEP files | Modal CPU, up to 100 × 1 vCPU | 3.6 min |
-| Copy the data to the GPU job | Modal A100 job | 22 s |
-| Train 20 epochs, with augmentation | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~1 h 9 min |
-| Train 20 epochs, without augmentation | same | ~1 h 17 min |
-| Train 40 epochs | same | TODO |
-| Test (1,104 drawings) | same | TODO |
-| Inference, test (1,104) and held-out (1,748) | same | TODO |
+| Train 40 epochs, with augmentation | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~2 h 16 min |
+| Train 40 epochs, without augmentation | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~2 h 26 min |
+| Test (1,104 drawings, whole gallery) | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~2.5 min |
+| Inference, test (1,104 drawings) | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~2.7 min |
+| Inference, held-out (1,748 drawings) | Modal A100-80GB, 8 vCPU, 32 GB RAM | ~3 min |

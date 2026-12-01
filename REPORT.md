@@ -106,16 +106,50 @@ The best epoch has the highest validation `top1_no_match`, which rewards both a 
 
 ## How it went
 
-TODO: learning curves, what changed the results, and what did not work. In float32, batch 64 does not fit in 80 GB, so
-`full_b32` trained with batch 32; the later runs use batch 64 in bfloat16.
+Results of the best epoch (34) of the two runs, with and without the extra wrong answers sampled from the gallery:
+
+| Run | Set | Top-1 | MRR@10 | Top-1, *NO_MATCH* | MRR@10, *NO_MATCH* |
+|---|---|---|---|---|---|
+| With gallery negatives | Validation (597 drawings) | 24.3% | 35.4% | 21.9% | 30.8% |
+| With gallery negatives | Test (1,104 drawings) | 25.3% | 33.7% | 21.7% | 28.8% |
+| Without gallery negatives | Validation (597 drawings) | 25.6% | 37.0% | 21.9% | 31.4% |
+| Without gallery negatives | Test (1,104 drawings) | 26.0% | 34.0% | 22.0% | 28.7% |
+
+![Learning curves of the two runs](docs/learning_curves.png)
+
+What changed the results (validation, best epoch of each run):
+- **Longer training**: top-1 with *NO_MATCH* went from 19.4% to 21.9% with gallery negatives,
+  and from 17.6% to 21.9% without; top-1 went from 22.8% to 24.3% and from 21.6% to 25.6%.
+- **The learned threshold**: on the test set, top-1 with *NO_MATCH* is 21.7%, against 20.0% for the same model that
+  never says *NO_MATCH*, with the same hidden drawings: t finds 23 of the 221 missing parts and loses 4 right answers.
+
+What did not work:
+- **Gallery negatives with 40 epochs**: the two runs are equal (21.9% in validation, 21.7% against 22.0% on test), and 
+  the run without them has a higher top-1 (25.6% against 24.3% in validation).
+
+Each setting was trained once, with the same seed.
 
 ## Failure modes
-
-TODO: after the test run, group the wrong answers by type of part and error.
+- **Parts with more than 192 faces**: the B-REP encoder reads at most 192 faces, and I keep the first 192 in the 
+  order in which they appear in the STEP file. Parts with more faces are seen only in part, and get 3.1% top-1 (65 
+  drawings).
+- **Busy drawings**: drawings with more lines, views and dimensions do worse: keeping into considerations the 
+  number of dark pixels to evaluate the business of the drawing, the pipeline reaches 28.0% top-1 with less than 2% of 
+  dark pixels, 4.0% with more than 4%.
+- **Unclear canonical pose**: parts with 5 or more candidate poses get 9.5% top-1, against 20.2% with 2-4 poses and
+  45.5% with a single pose.
+- **Unseen shapes**: the test parts come from a region of shapes that training does not cover. When the model is
+  wrong, it often picks another test part (19% of the wrong answers, against 8% by chance): it finds the right family
+  of shapes, but not the right part. In most errors (66%), the part it picks is not similar to the right one at all.
+- ***NO_MATCH* does not find missing parts**: it comes first for about 1 drawing in 10, whether the part is missing
+  (10.4%) or not (9.0%), so it only marks drawings where the model is unsure. t is learned against 64 parts per batch,
+  but at inference some of the ~14k parts usually scores above it.
 
 ## What I would do next
 - **Random rotations as augmentation**: rotate each part at random during training, so the STEP encoder learns to
   ignore rotations and the canonical pose step is no longer needed.
+- **CAD encoder with more faces**: find a STEP encoder that reads more than 192 faces, so complex parts are seen in
+  full and not only in part.
 - **Productionize the code**: most of the code is vibe-coded, so I would review and simplify it, and add tests for the
   critical parts.
 
