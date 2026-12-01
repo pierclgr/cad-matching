@@ -1,11 +1,11 @@
 """Checkpoints and the tracking of the best value of a validation metric.
 
 A checkpoint holds what training changes: the trainable weights of both
-encoders (LoRA adapters and heads), the loss temperature, the optimizer and
-scheduler state, the epoch and its validation metrics. It also holds the model
-and loss settings, so a checkpoint alone is enough to rebuild the encoders.
-The frozen backbones are reloaded from their pretrained weights. Calibration
-later adds a "calibration" section with the NO_MATCH threshold.
+encoders (LoRA adapters and heads), the loss temperature and NO_MATCH
+threshold, the optimizer and scheduler state, the epoch and its validation
+metrics. It also holds the model and loss settings, so a checkpoint alone is
+enough to rebuild the encoders. The frozen backbones are reloaded from their
+pretrained weights.
 """
 
 from dataclasses import asdict
@@ -25,7 +25,11 @@ from training.validation import METRIC_PREFIX, ValidationMetrics
 
 # validation metrics as named in the config, and whether higher is better
 HIGHER_IS_BETTER: dict[str, bool] = {
-    "val/loss": False, "val/top1": True, "val/mrr10": True
+    "val/loss": False,
+    "val/top1": True,
+    "val/mrr10": True,
+    "val/top1_no_match": True,
+    "val/mrr10_no_match": True,
 }
 
 
@@ -97,7 +101,8 @@ def save_checkpoint(
         epoch: epoch number (from 1).
         image_encoder: drawing encoder.
         cad_encoder: CAD encoder.
-        loss_fn: contrastive loss holding the temperature and its settings.
+        loss_fn: loss holding the temperature, the NO_MATCH threshold and
+            its settings.
         optimizer: optimizer of the trainable weights.
         scheduler: learning-rate schedule.
         metrics: validation metrics of the epoch.
@@ -109,6 +114,7 @@ def save_checkpoint(
             "image_encoder": trainable_state(image_encoder),
             "cad_encoder": trainable_state(cad_encoder),
             "log_temperature": loss_fn.log_temperature.detach().cpu(),
+            "threshold": loss_fn.threshold.item(),
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
             "metrics": asdict(metrics),
@@ -151,30 +157,20 @@ def load_checkpoint(
         device: device the encoders run on.
 
     Returns:
-        Image encoder, CAD encoder, loss with its trained temperature, the
-        model settings and the checkpoint contents.
+        Image encoder, CAD encoder, loss with its trained temperature and
+        NO_MATCH threshold, the model settings and the checkpoint contents.
 
-    Raises:
-        ValueError: if the checkpoint has no model or loss settings (it was
-            saved by an older version of the code).
     """
     checkpoint: dict = torch.load(path, map_location="cpu", weights_only=True)
-    missing: list[str] = [
-        key for key in ("model", "loss") if key not in checkpoint
-    ]
-    if missing:
-        raise ValueError(
-            f"checkpoint has no {' and '.join(missing)} settings: {path}"
-        )
     model: ModelConfig = ModelConfig(**checkpoint["model"])
     image_encoder, cad_encoder = build_encoders(model, device)
     restore_trainable_state(image_encoder, checkpoint["image_encoder"])
     restore_trainable_state(cad_encoder, checkpoint["cad_encoder"])
-    loss_fn: SymmetricInfoNCELoss = SymmetricInfoNCELoss(
-        LossConfig(**checkpoint["loss"])
-    ).to(device)
+    settings = LossConfig(**checkpoint["loss"])
+    loss_fn = SymmetricInfoNCELoss(settings).to(device)
     with torch.no_grad():
         loss_fn.log_temperature.copy_(checkpoint["log_temperature"])
+        loss_fn.threshold.fill_(checkpoint["threshold"])
     image_encoder.eval()
     cad_encoder.eval()
     return image_encoder, cad_encoder, loss_fn, model, checkpoint

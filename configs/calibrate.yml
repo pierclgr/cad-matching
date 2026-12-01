@@ -1,9 +1,0 @@
-# Calibration run (local paths): adds the NO_MATCH threshold to the checkpoint
-data:
-  labels: challenge/labels/train.csv
-  drawings_dir: challenge/drawings/train
-  geometry_dir: data/gallery_preprocessed
-checkpoint: data/runs/full_b32/best.pt
-loader:
-  batch_size: 32
-  num_workers: 8

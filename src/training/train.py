@@ -4,7 +4,6 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import asdict
-from pathlib import Path
 
 import torch
 import yaml
@@ -12,19 +11,14 @@ from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
 from transformers import set_seed
 
-from calibration.calibrate import (
-    add_calibration,
-    calibrate_checkpoint,
-    format_result,
-)
 from config.common import DataConfig
 from config.training import TrainConfig
 from model.build import build_encoders
-from training.dataset import PairDataset, read_labels, read_negative_parts
+from training.dataset import PairDataset, read_labels
 from training.loss import SymmetricInfoNCELoss
 from training.optimization import build_optimizer, build_scheduler
-from training.split import split_by_group
-from training.trainer import BEST_CHECKPOINT, EPOCH_CHECKPOINT, fit
+from training.split import split_by_group, split_negative_parts
+from training.trainer import fit
 
 RUN_CONFIG_FILE: str = "config.yml"  # final run config, saved for the record
 
@@ -56,9 +50,7 @@ def run_training(
     """Builds data, model and optimizer from a config, then trains.
 
     All the randomness comes from `config.seed`, so a run can be repeated
-    (up to small differences of the GPU kernels). With a calibration section,
-    the NO_MATCH threshold is then fitted on the validation drawings and
-    written into the chosen checkpoint.
+    (up to small differences of the GPU kernels).
 
     Args:
         config: settings of the run.
@@ -69,26 +61,29 @@ def run_training(
     set_seed(config.seed)  # random, numpy and torch (CPU and GPU)
     data: DataConfig = config.data
     labels: dict[str, list[str]] = read_labels(data.labels)
+    labelled = {part for copies in labels.values() for part in copies}
     if config.limit is not None:
         labels = dict(list(labels.items())[: config.limit])
     train_labels, validation_labels = split_by_group(
         labels, config.split.validation_fraction, config.seed
     )
-    # parts with no drawing (labels CSV rows with an empty drawing_id): only
-    # negatives, in the training set
-    negative_parts: list[str] = read_negative_parts(data.labels)
+    if not train_labels or not validation_labels:
+        raise ValueError("the group split must leave drawings on both sides")
+    train_negatives, validation_negatives = split_negative_parts(
+        labelled, data.geometry_dir,
+        config.augmentation, len(train_labels), len(validation_labels), config.seed,
+    )
     logger.info(
-        "%d train drawings, %d validation drawings, %d negative parts",
-        len(train_labels),
-        len(validation_labels),
-        len(negative_parts),
+        "train: %d drawings, %d negative parts; validation: %d drawings, %d negative parts",
+        len(train_labels), len(train_negatives),
+        len(validation_labels), len(validation_negatives),
     )
     train_set: PairDataset = PairDataset(
         train_labels,
         data.drawings_dir,
         data.geometry_dir,
         config.model.image_size,
-        negative_parts=negative_parts,
+        negative_parts=train_negatives,
     )
     validation_set: PairDataset = PairDataset(
         validation_labels,
@@ -96,6 +91,7 @@ def run_training(
         data.geometry_dir,
         config.model.image_size,
         deterministic=True,
+        negative_parts=validation_negatives,
     )
     # the last incomplete batch is dropped: the loss always sees full batches
     train_loader: DataLoader = DataLoader(
@@ -118,7 +114,7 @@ def run_training(
         config.epochs * len(train_loader),
         config.optimizer.warmup_fraction,
     )
-    last_epoch: int = fit(
+    fit(
         train_loader,
         validation_set,
         image_encoder,
@@ -129,22 +125,3 @@ def run_training(
         config,
         on_epoch_end,
     )
-    if config.calibration is None:
-        return
-    checkpoint: Path = config.output_dir / (
-        BEST_CHECKPOINT
-        if config.calibration.checkpoint == "best"
-        else EPOCH_CHECKPOINT.format(epoch=last_epoch)
-    )
-    result: dict = calibrate_checkpoint(
-        checkpoint,
-        validation_labels,
-        data.drawings_dir,
-        data.geometry_dir,
-        config.loader,
-        device,
-    )
-    # file name only: a Modal job reads a local copy (full path in config.yml)
-    result["labels"] = f"validation split of {data.labels.name}"
-    add_calibration(checkpoint, result)
-    logger.info("calibrated %s: %s", checkpoint, format_result(result))

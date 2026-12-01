@@ -11,6 +11,9 @@ is a positive, never a negative. Each row (and column) loss is
 -log(sum of softmax probabilities over all its positives). With one positive
 per row it is the CLIP / MM-CAD symmetric InfoNCE.
 
+On the unscaled cosine scores a margin penalty separates the best positive
+and best negative of each drawing around a learned NO_MATCH threshold.
+
 The temperature setup follows MM-CAD stage 1: log-parametrized, with its
 start value and clamp limits from `LossConfig`.
 """
@@ -27,13 +30,16 @@ class SymmetricInfoNCELoss(nn.Module):
     """Symmetric InfoNCE over a batch, with positives given by group ids."""
 
     def __init__(self, config: LossConfig) -> None:
-        """Sets the learnable temperature.
+        """Sets the learnable temperature and NO_MATCH threshold.
 
         Args:
-            config: start value and clamp limits of the temperature.
+            config: start values, temperature limits and threshold margin.
         """
         super().__init__()
         self.config: LossConfig = config
+        self.threshold: nn.Parameter = nn.Parameter(
+            torch.tensor(float(config.initial_threshold))
+        )
         # log of the temperature, so the temperature stays positive
         self.log_temperature: nn.Parameter = nn.Parameter(
             torch.tensor(math.log(config.initial_temperature))
@@ -51,7 +57,7 @@ class SymmetricInfoNCELoss(nn.Module):
         drawings: torch.Tensor,
         parts: torch.Tensor,
         group_ids: torch.Tensor,
-        has_drawing: torch.Tensor | None = None,
+        has_drawing: torch.Tensor,
     ) -> torch.Tensor:
         """Computes the loss of a batch.
 
@@ -60,18 +66,15 @@ class SymmetricInfoNCELoss(nn.Module):
                 with `has_drawing`, in batch order.
             parts: (B, D) unit part embeddings.
             group_ids: (B,) part group of each part (same group = same part).
-            has_drawing: (B,) False for a negative part (None: all True).
+            has_drawing: (B,) False for a negative part.
 
         Returns:
             Scalar loss.
         """
-        logits: torch.Tensor = drawings @ parts.T / self.temperature
+        scores: torch.Tensor = drawings @ parts.T
+        logits: torch.Tensor = scores / self.temperature
         group_ids = group_ids.to(logits.device)
-        has_drawing = (
-            torch.ones_like(group_ids, dtype=torch.bool)
-            if has_drawing is None
-            else has_drawing.to(logits.device)
-        )
+        has_drawing = has_drawing.to(logits.device)
         positives: torch.Tensor = (
             group_ids[has_drawing][:, None] == group_ids[None, :]
         )
@@ -80,7 +83,16 @@ class SymmetricInfoNCELoss(nn.Module):
         part_to_drawing: torch.Tensor = _multi_positive_nll(
             logits.T[has_drawing], positives.T[has_drawing]
         )
-        return (drawing_to_part + part_to_drawing) / 2
+        contrastive = (drawing_to_part + part_to_drawing) / 2
+        best_positive = scores.masked_fill(~positives, -torch.inf).amax(dim=1)
+        best_negative = scores.masked_fill(positives, -torch.inf).amax(dim=1)
+        # A row without negatives has best_negative = -inf and zero penalty.
+        margin = self.config.threshold_margin
+        threshold_loss = (
+            (self.threshold + margin - best_positive).relu()
+            + (best_negative + margin - self.threshold).relu()
+        ).mean()
+        return contrastive + self.config.threshold_weight * threshold_loss
 
 
 def _multi_positive_nll(

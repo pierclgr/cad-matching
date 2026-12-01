@@ -1,7 +1,7 @@
 """Optimizer and learning-rate schedule for training.
 
-Only the LoRA adapters, the two projection heads and the loss temperature
-train. The temperature has its own learning rate and no weight decay, as in
+The LoRA adapters, projection heads, temperature and NO_MATCH cutoff train.
+The two loss parameters share a learning rate and have no weight decay, as in
 MM-CAD stage 1. The learning rate grows linearly during a short warmup, then
 follows a cosine decay to zero.
 """
@@ -27,11 +27,11 @@ def build_optimizer(
     Args:
         image_encoder: drawing encoder (frozen backbone, LoRA, head).
         cad_encoder: CAD encoder (frozen backbone, LoRA, head).
-        loss: contrastive loss holding the learnable temperature.
+        loss: loss holding the learnable temperature and NO_MATCH threshold.
         config: learning rates and weight decay.
 
     Returns:
-        AdamW with two groups: encoder weights, then the temperature.
+        AdamW with two groups: encoder weights, then temperature and cutoff.
     """
     encoder_params: list[nn.Parameter] = [
         param
@@ -47,7 +47,7 @@ def build_optimizer(
                 "weight_decay": config.weight_decay,
             },
             {
-                "params": [loss.log_temperature],
+                "params": [loss.log_temperature, loss.threshold],
                 "lr": config.temperature_learning_rate,
                 "weight_decay": 0.0,
             },

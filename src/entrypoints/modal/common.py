@@ -41,7 +41,7 @@ cache: modal.Volume = modal.Volume.from_name(
     CACHE_VOLUME_NAME, create_if_missing=True
 )
 # one image for every job: Open CASCADE for the preprocessing, the model
-# libraries for training, testing, calibration and inference
+# libraries for training, testing and inference
 image: modal.Image = (
     modal.Image.debian_slim(python_version="3.12")
     # system libraries that the OCP (OpenCASCADE) wheel needs on Linux
@@ -64,7 +64,6 @@ image: modal.Image = (
     .workdir(VOLUME_ROOT.as_posix())
     .add_local_file(MMCAD_INFERENCE, "/root/inference.py")
     .add_local_python_source(
-        "calibration",
         "config",
         "entrypoints",
         "model",

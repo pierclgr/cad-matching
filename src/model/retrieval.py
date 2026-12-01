@@ -1,6 +1,6 @@
 """Embeds drawings and part poses, and scores each part by its best pose.
 
-Used by validation, NO_MATCH calibration and inference. Embeddings are unit
+Used by validation, testing and inference. Embeddings are unit
 vectors, so a score is a cosine similarity; a part scores its best candidate
 pose.
 """
@@ -17,6 +17,22 @@ from model.encoders.cad import CADEncoder
 from model.encoders.image import DinoEncoder, PaddingResizeTransform
 
 PARTIAL_SUFFIX: str = ".partial"  # stem suffix of an unfinished .npz
+NO_MATCH: str = "NO_MATCH"
+MAX_RANKED: int = 10
+
+
+def rank_parts(
+    part_scores: torch.Tensor, part_ids: list[str], threshold: float
+) -> list[list[str]]:
+    """Return up to ten predictions per drawing, NO_MATCH included."""
+    top = part_scores.topk(min(MAX_RANKED, len(part_ids)), dim=1)
+    rankings: list[list[str]] = []
+    for scores, indices in zip(top.values.tolist(), top.indices.tolist()):
+        ranked = [part_ids[index] for index in indices]
+        if scores[0] < threshold:
+            ranked = [NO_MATCH, *ranked[: MAX_RANKED - 1]]
+        rankings.append(ranked)
+    return rankings
 
 
 class _DrawingDataset(Dataset):

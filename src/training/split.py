@@ -5,9 +5,14 @@ validation set never shows a part seen in training. Groups are taken in a
 random (seeded) order until the validation set reaches the wanted fraction.
 """
 
+import random
+from pathlib import Path
+
 import numpy as np
 
-from training.dataset import group_key
+from config.training import AugmentationConfig
+from model.retrieval import gallery_part_ids
+from training.dataset import group_key, read_labels
 
 
 def split_by_group(
@@ -45,3 +50,19 @@ def split_by_group(
         key: parts for key, parts in labels.items() if key in validation_ids
     }
     return train, validation
+
+
+def split_negative_parts(
+    labelled: set[str], geometry_dir: Path,
+    augmentation: AugmentationConfig | None, train_count: int,
+    validation_count: int, seed: int,
+) -> tuple[list[str], list[str]]:
+    """Sample without replacement, then allocate by actual drawing counts."""
+    if augmentation is None:
+        return [], []
+    test = read_labels(augmentation.test_labels)
+    test_parts = {part for copies in test.values() for part in copies}
+    pool = sorted(set(gallery_part_ids(geometry_dir)) - labelled - test_parts)
+    sample = random.Random(seed).sample(pool, round(augmentation.fraction * len(pool)))
+    cutoff = round(len(sample) * train_count / (train_count + validation_count))
+    return sample[:cutoff], sample[cutoff:]

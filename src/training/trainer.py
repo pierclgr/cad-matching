@@ -1,9 +1,9 @@
 """Training epochs and the full training run with validation.
 
-One step: batch -> both encoders -> contrastive loss -> backward -> gradient
-clipping -> optimizer step -> scheduler step. The drawing encoder skips the
-negative parts, which have no drawing. Training runs in float32, or with the
-encoders in bfloat16 autocast when `bf16` is set.
+One step: batch -> both encoders -> loss (InfoNCE + NO_MATCH threshold) ->
+backward -> gradient clipping -> optimizer step -> scheduler step. The drawing
+encoder skips the negative parts, which have no drawing. Training runs in
+float32, or with the encoders in bfloat16 autocast when `bf16` is set.
 """
 
 import logging
@@ -37,8 +37,9 @@ logger: logging.Logger = logging.getLogger(__name__)
 class StepMetrics:
     """Values measured at one training step."""
 
-    loss: float  # contrastive loss of the batch
+    loss: float  # loss of the batch (InfoNCE + threshold term)
     temperature: float  # loss temperature after the step
+    threshold: float  # trained cosine cutoff
     learning_rate: float  # encoder learning rate used by the step
     seconds: float  # duration of the whole step
     cad_seconds: float  # duration of the CAD encoder forward (with its BFS)
@@ -69,7 +70,7 @@ def train_epoch(
             has_drawing).
         image_encoder: drawing encoder.
         cad_encoder: CAD encoder.
-        loss_fn: contrastive loss with the learnable temperature.
+        loss_fn: loss with the learnable temperature and NO_MATCH threshold.
         optimizer: optimizer of the trainable weights.
         scheduler: learning-rate schedule, stepped once per batch.
         max_grad_norm: max global norm of the gradients.
@@ -87,10 +88,12 @@ def train_epoch(
         param for group in optimizer.param_groups for param in group["params"]
     ]
     losses: list[float] = []
-    for step, batch in enumerate(batches, start=1):
+    for batch in batches:
         learning_rate: float = optimizer.param_groups[0]["lr"]
         start: float = time.perf_counter()
         has_drawing: torch.Tensor = batch["has_drawing"]
+        if not has_drawing.any():
+            continue
         with torch.autocast(device.type, torch.bfloat16, enabled=bf16):
             drawings: torch.Tensor = image_encoder(
                 batch["pixels"][has_drawing]
@@ -113,11 +116,13 @@ def train_epoch(
         metrics: StepMetrics = StepMetrics(
             loss=loss.item(),  # waits for the GPU to finish the step
             temperature=loss_fn.temperature.item(),
+            threshold=loss_fn.threshold.item(),
             learning_rate=learning_rate,
             seconds=time.perf_counter() - start,
             cad_seconds=cad_seconds,
         )
         losses.append(metrics.loss)
+        step = len(losses)
         for name, value in asdict(metrics).items():
             writer.add_scalar(f"train/{name}", value, first_step + step)
         logger.info(
@@ -142,7 +147,7 @@ def fit(
     scheduler: LRScheduler,
     config: TrainConfig,
     on_epoch_end: Callable[[int], None],
-) -> int:
+) -> None:
     """Trains and validates for up to `config.epochs` epochs.
 
     Step and epoch metrics are written for TensorBoard in the output
@@ -156,7 +161,7 @@ def fit(
         validation_set: validation pairs, built with `deterministic=True`.
         image_encoder: drawing encoder.
         cad_encoder: CAD encoder.
-        loss_fn: contrastive loss with the learnable temperature.
+        loss_fn: loss with the learnable temperature and NO_MATCH threshold.
         optimizer: optimizer of the trainable weights.
         scheduler: learning-rate schedule, stepped once per batch.
         config: settings of the run (epochs, output directory, gradient
@@ -165,8 +170,6 @@ def fit(
         on_epoch_end: called with the epoch number after its checkpoints are
             written (e.g. to commit a Modal volume).
 
-    Returns:
-        The number of the last epoch that ran.
     """
     config.output_dir.mkdir(parents=True, exist_ok=True)
     candidates: list[str] | None = (
@@ -208,6 +211,8 @@ def fit(
             cad_encoder,
             loss_fn,
             config.loader,
+            config.no_match_fraction,
+            config.seed,
             candidates,
         )
         validation_seconds: float = time.perf_counter() - validation_start
@@ -221,12 +226,14 @@ def fit(
         writer.flush()
         logger.info(
             "epoch %d  train loss %.4f  val loss %.4f  top1 %.4f  mrr10 %.4f"
-            "  validation %.0fs",
+            "  top1_no_match %.4f  mrr10_no_match %.4f  validation %.0fs",
             epoch,
             train_loss,
             metrics.loss,
             metrics.top1,
             metrics.mrr10,
+            metrics.top1_no_match,
+            metrics.mrr10_no_match,
             validation_seconds,
         )
 
@@ -254,4 +261,3 @@ def fit(
                 logger.info("early stopping after epoch %d", epoch)
                 break
     writer.close()
-    return epoch

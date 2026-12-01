@@ -7,8 +7,11 @@ from typing import Literal
 from config.common import DataConfig, LoaderConfig, ModelConfig
 from config.preprocessing import GalleryPreprocessingConfig
 
-Metric = Literal["val/loss", "val/top1", "val/mrr10"]  # validation metrics
-CalibratedCheckpoint = Literal["best", "last"]  # best.pt or last epoch
+# validation metrics
+Metric = Literal[
+    "val/loss", "val/top1", "val/mrr10", "val/top1_no_match",
+    "val/mrr10_no_match",
+]
 
 
 @dataclass
@@ -25,11 +28,21 @@ class OptimizerConfig:
 
 @dataclass
 class LossConfig:
-    """Temperature of the loss; also saved in each checkpoint."""
+    """Temperature and NO_MATCH threshold of the loss; saved in checkpoints."""
 
     initial_temperature: float = 0.07  # starting temperature (CLIP, MM-CAD)
     min_temperature: float = 0.05  # lower clamp: a smaller value is unstable
     max_temperature: float = 1.0  # upper clamp
+    initial_threshold: float = 0.0  # starting NO_MATCH cosine threshold
+    # cosine margin of the best positive above and best negative below it
+    threshold_margin: float = 0.05
+    threshold_weight: float = 1.0  # weight of the threshold term vs InfoNCE
+
+    def __post_init__(self) -> None:
+        if not -1 <= self.initial_threshold <= 1:
+            raise ValueError("initial_threshold must be a cosine in [-1, 1]")
+        if self.threshold_margin < 0 or self.threshold_weight < 0:
+            raise ValueError("threshold_margin and threshold_weight must be nonnegative")
 
 
 @dataclass
@@ -40,10 +53,15 @@ class SplitConfig:
 
 
 @dataclass
-class TrainCalibrationConfig:
-    """NO_MATCH calibration at the end of training, on the validation set."""
+class AugmentationConfig:
+    """Sample a fraction of the available unlabelled gallery parts."""
 
-    checkpoint: CalibratedCheckpoint = "best"  # gets the threshold
+    test_labels: Path  # exclude all labelled test parts
+    fraction: float = 0.2
+
+    def __post_init__(self) -> None:
+        if not 0 < self.fraction <= 1:
+            raise ValueError(f"fraction must be in (0, 1], got {self.fraction}")
 
 
 @dataclass
@@ -75,20 +93,15 @@ class TrainConfig:
     # validation ranks every part in data.geometry_dir, not only the
     # validation parts (the val/ metrics become full-gallery scores)
     full_gallery: bool = False
-    calibration: TrainCalibrationConfig | None = None  # None: no calibration
+    # share of the validation drawings whose part (every copy) is hidden from
+    # their candidates, so NO_MATCH is right (val/*_no_match metrics)
+    no_match_fraction: float = 0.2
+    augmentation: AugmentationConfig | None = None
 
     def __post_init__(self) -> None:
-        """Checks the settings that depend on each other.
-
-        Raises:
-            ValueError: if calibration asks for best.pt but best.pt is off.
-        """
-        if (
-            self.calibration is not None
-            and self.calibration.checkpoint == "best"
-            and self.best_metric is None
-        ):
+        """Checks that the NO_MATCH share is in [0, 1]."""
+        if not 0 <= self.no_match_fraction <= 1:
             raise ValueError(
-                "calibration.checkpoint is 'best' but best_metric is null "
-                "(no best.pt): set best_metric or calibration.checkpoint: last"
+                "no_match_fraction must be in [0, 1], "
+                f"got {self.no_match_fraction}"
             )

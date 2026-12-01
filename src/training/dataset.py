@@ -6,9 +6,8 @@ id, so the loss can treat them as positives of each other, never as negatives.
 The copy and the candidate pose are drawn at random every time an item is
 loaded, so over the epochs every copy and pose is used.
 
-A labels CSV can also have rows with an empty drawing_id: parts with no
-drawing, used only as negatives. They become items with no drawing and a group
-of their own, so they are never the positive of any drawing.
+Augmentation supplies parts with no drawing as negatives. Each has a group
+of its own, so it is never the positive of any drawing.
 """
 
 import csv
@@ -23,48 +22,13 @@ from torch.utils.data import Dataset
 from model.encoders.cad import CADEncoder
 from model.encoders.image import PaddingResizeTransform
 
-NO_DRAWING: str = ""  # drawing_id of a labels CSV row of a negative part
-
-
-def _read_rows(path: Path) -> list[dict[str, str]]:
-    """Reads the rows of a labels CSV (drawing_id, space-separated ids)."""
-    with path.open(newline="") as labels_file:
-        return list(csv.DictReader(labels_file))
-
-
 def read_labels(path: Path) -> dict[str, list[str]]:
-    """Reads the drawings of a labels CSV, without the rows of no drawing.
-
-    `read_negative_parts` reads the parts of the rows with no drawing.
-
-    Args:
-        path: labels CSV of the challenge.
-
-    Returns:
-        drawing_id -> part ids (all the copies of its part).
-    """
-    return {
-        row["drawing_id"]: row["part_ids"].split()
-        for row in _read_rows(path)
-        if row["drawing_id"] != NO_DRAWING
-    }
-
-
-def read_negative_parts(path: Path) -> list[str]:
-    """Reads the parts of the labels CSV rows that have no drawing.
-
-    Args:
-        path: labels CSV, e.g. written by `entrypoints.augmentation`.
-
-    Returns:
-        The part ids of those rows, in file order.
-    """
-    return [
-        part
-        for row in _read_rows(path)
-        if row["drawing_id"] == NO_DRAWING
-        for part in row["part_ids"].split()
-    ]
+    """Read one drawing and its CAD copies per row."""
+    with path.open(newline="") as labels_file:
+        return {
+            row["drawing_id"]: row["part_ids"].split()
+            for row in csv.DictReader(labels_file)
+        }
 
 
 def group_key(parts: list[str]) -> tuple[str, ...]:
@@ -102,7 +66,7 @@ class PairDataset(Dataset):
             geometry_dir: directory of the preprocessed part .npz files.
             image_size: side of the square drawing input, in pixels.
             deterministic: always use the first copy and pose 0.
-            negative_parts: parts with no drawing, from `read_negative_parts`.
+            negative_parts: parts with no drawing sampled for this split.
 
         Raises:
             ValueError: if a drawing PNG is missing, or if no copy of a part

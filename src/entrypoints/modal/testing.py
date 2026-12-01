@@ -13,7 +13,7 @@ from dataclasses import replace
 import modal
 
 from config.common import parse_config
-from config.evaluation import TestConfig
+from config.testing import TestConfig
 from entrypoints.modal.common import (
     GPU_FUNCTION,
     copy_data_to_local,

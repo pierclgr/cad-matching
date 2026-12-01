@@ -1,8 +1,0 @@
-# Adds unlabelled gallery parts to the training labels (local paths), as
-# rows with an empty drawing_id. Run once, before training.
-labels: challenge/labels/train.csv
-test_labels: challenge/labels/test.csv  # its parts are never added
-gallery_dir: challenge/gallery
-output: challenge/labels/train_augmented.csv  # may be the labels CSV itself
-fraction: 0.2  # share of the unlabelled parts to add, in (0, 1]
-seed: 42

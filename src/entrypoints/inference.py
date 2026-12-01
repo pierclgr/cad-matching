@@ -1,10 +1,10 @@
 """Predicts the gallery parts of one drawing PNG or a folder of drawing PNGs.
 
 Writes a CSV with columns drawing_id, ranked: up to ten space-separated part
-ids, best first. When the best part scores below the calibrated cutoff,
+ids, best first. When the best part scores below the trained cutoff,
 NO_MATCH comes first, followed by the best parts.
 
-The NO_MATCH threshold is read from the checkpoint, which must be calibrated.
+The NO_MATCH threshold is read from the checkpoint.
 
 Usage:
     uv run python -m entrypoints.inference --config configs/infer.yml
@@ -18,14 +18,15 @@ from pathlib import Path
 
 import torch
 
-from calibration.calibrate import NO_MATCH, NoMatchThreshold, load_threshold
 from config.common import parse_config
 from config.inference import InferenceConfig
 from entrypoints.common import setup_run
 from model.retrieval import (
+    NO_MATCH,
     embed_drawings,
     embed_poses,
     gallery_part_ids,
+    rank_parts,
     score_parts,
 )
 from training.checkpointing import load_checkpoint
@@ -40,8 +41,7 @@ def infer(config: InferenceConfig) -> None:
         config: drawings, gallery, checkpoint, output CSV and batching.
 
     Raises:
-        ValueError: if the input holds no PNG, the checkpoint has no
-            calibration or the gallery has no preprocessed part.
+        ValueError: if the input holds no PNG or the gallery has no preprocessed part.
     """
     drawings: list[Path] = (
         [config.input] if config.input.is_file()
@@ -50,11 +50,11 @@ def infer(config: InferenceConfig) -> None:
     if not drawings:
         raise ValueError(f"no drawing PNG found: {config.input}")
     device: torch.device = setup_run()
-    image_encoder, cad_encoder, _, model, contents = load_checkpoint(
+    image_encoder, cad_encoder, loss_fn, model, _ = load_checkpoint(
         config.checkpoint, device
     )
-    threshold: NoMatchThreshold = load_threshold(contents, config.checkpoint)
-    logger.info("NO_MATCH cutoff %.6f", threshold.value)
+    threshold: float = loss_fn.threshold.item()
+    logger.info("NO_MATCH cutoff %.6f", threshold)
 
     part_ids: list[str] = gallery_part_ids(config.geometry_dir)
     poses, pose_parts = embed_poses(
@@ -66,8 +66,8 @@ def infer(config: InferenceConfig) -> None:
     embeddings: torch.Tensor = embed_drawings(
         image_encoder, drawings, model.image_size, config.loader
     )
-    predictions: list[list[str]] = threshold.rank(
-        score_parts(embeddings, poses, pose_parts, len(part_ids)), part_ids
+    predictions: list[list[str]] = rank_parts(
+        score_parts(embeddings, poses, pose_parts, len(part_ids)), part_ids, threshold
     )
 
     config.output.parent.mkdir(parents=True, exist_ok=True)

@@ -11,7 +11,7 @@ With `no_match_fraction`, a random share of the drawings also lose their part
 from their own candidates (no file is deleted), so NO_MATCH is their right
 answer. The predictions are then ranked as at inference, with the NO_MATCH
 cutoff of the checkpoint, and top-1 and MRR@10 count a correct NO_MATCH as
-right (tags `top1_no_match_<percent>` and `mrr10_no_match_<percent>`).
+right (tags `top1_no_match` and `mrr10_no_match`).
 
 Usage:
     uv run python -m entrypoints.testing --config configs/test.yml
@@ -20,25 +20,20 @@ Usage:
 """
 
 import logging
-import random
 from pathlib import Path
 
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from calibration.calibrate import (
-    NoMatchThreshold,
-    load_threshold,
-    no_match_metrics,
-)
 from config.common import parse_config
-from config.evaluation import TestConfig
+from config.testing import TestConfig
 from entrypoints.common import setup_run
 from model.retrieval import gallery_part_ids
 from training.checkpointing import load_checkpoint
 from training.dataset import PairDataset, read_labels
 from training.validation import (
     DatasetScores,
+    no_match_metrics,
     retrieval_metrics,
     score_dataset,
 )
@@ -46,7 +41,7 @@ from training.validation import (
 TEST_RUNS_DIR: str = "test"  # TensorBoard runs of the tests, by checkpoint
 TAG_PREFIX: str = "test/"  # of the TensorBoard tags of the test metrics
 FULL_GALLERY_SUFFIX: str = "_full_gallery"  # of the run of a full-gallery test
-NO_MATCH_SUFFIX: str = "_no_match_{percent}"  # of the NO_MATCH metric names
+NO_MATCH_SUFFIX: str = "_no_match"  # of the NO_MATCH metric names
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -60,11 +55,6 @@ def test(config: TestConfig) -> None:
     device: torch.device = setup_run()
     image_encoder, cad_encoder, loss_fn, model, checkpoint = load_checkpoint(
         config.checkpoint, device
-    )
-    threshold: NoMatchThreshold | None = (
-        None
-        if config.no_match_fraction is None
-        else load_threshold(checkpoint, config.checkpoint)
     )
     # first copy and pose 0 for the loss, as in validation
     dataset: PairDataset = PairDataset(
@@ -95,27 +85,23 @@ def test(config: TestConfig) -> None:
     metrics: dict[str, float] = {
         "loss": scored.loss, "top1": top1, "mrr10": mrr10
     }
-    if threshold is not None:
-        hidden: list[int] = random.Random(config.seed).sample(
-            range(len(dataset)), round(config.no_match_fraction * len(dataset))
-        )
+    if config.no_match_fraction is not None:
+        threshold = loss_fn.threshold.item()
         logger.info(
-            "NO_MATCH cutoff %.6f, part hidden for %d drawings",
-            threshold.value, len(hidden),
-        )
-        suffix: str = NO_MATCH_SUFFIX.format(
-            percent=round(100 * config.no_match_fraction)
+            "NO_MATCH cutoff %.6f, part hidden for %.0f%% of the drawings",
+            threshold, 100 * config.no_match_fraction,
         )
         (
-            metrics[f"top1{suffix}"],
-            metrics[f"mrr10{suffix}"],
+            metrics[f"top1{NO_MATCH_SUFFIX}"],
+            metrics[f"mrr10{NO_MATCH_SUFFIX}"],
         ) = no_match_metrics(
             threshold,
             scored.scores,
             scored.part_ids,
             scored.drawing_groups,
             scored.part_groups,
-            hidden,
+            config.no_match_fraction,
+            config.seed,
         )
     logger.info(
         "test %s",

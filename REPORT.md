@@ -1,93 +1,126 @@
 # Report
 
 ## Approaches considered
+The main approach considered was **using pre-trained encoders to compute deep representations for the STEP files and
+the drawings**: the gallery search computes a distance between the drawing embedding and the embeddings of all the STEP
+files. An image encoder (e.g. DINOv3) could encode the drawing, but we'd need a way to encode the CAD file.
 
-- **Render and compare views.** Render line views of each STEP part and
-  match them to the views on the drawing. Not chosen: the views have no fixed
-  position on the sheet, the parts are randomly rotated, and rendering many
-  directions for 14k parts is expensive.
-- **One pretrained image encoder for drawings and renders.** Embed the
-  drawing and the renders of each part with the same model (e.g. DINOv3), as
-  in Blueprint2CAD. No training, but it still needs renders.
-- **Dual encoder with contrastive learning.** One encoder for the drawing
-  (PNG), one for the 3D geometry, trained on drawing-part pairs to share one
-  embedding space, as in OrthoCAD. Chosen as the main direction.
-- **3D encoder on point clouds.** Sample points on the part surface and embed
-  them with a pretrained model (OpenShape/PointBERT, Utonia). Small details,
-  like holes, can get very few points.
-- **3D encoder on the B-Rep.** Embed faces, edges and their connections
-  directly from the STEP file (BRepNet, MM-CAD BRepFormer). Chosen: it reads
-  the exact geometry, and MM-CAD is pretrained on 173k CAD models.
-- **Pretrained encoders with light adaptation.** 3,975 training pairs are
-  few, and the test set has new shapes. So: start from pretrained encoders,
-  keep them frozen, and train only LoRA adapters and a projection head.
+### STEP files representations
+
+#### Render the views of the STEP file and encode them with the same encoder of the drawing
+No training needed, but it requires rendering the views. The parts in the STEP files are rotated, so they need a
+deterministic alignment to have all the views in the same pose. Rendering ~14k parts is also expensive, and comparing
+every view of the drawing with every rendered view makes the approach complex.
+
+#### Sample a point cloud from the STEP files, then encode it through a pre-trained encoder (e.g. Utonia)
+A point cloud is encoded at a limited resolution, so we might lose details crucial to distinguish similar objects (e.g.
+two bolts of different lengths, two plaques with a different number of holes). We also need training to align the
+representation spaces of the two encoders.
+
+#### Embed faces, edges and their connections directly from the STEP file
+We could extract B-Rep features from the STEP files and embed them with a dedicated encoder. This is similar to the
+previous approach, but raw CAD features lose no information; the disadvantage is that the literature has few
+experiments done this way. We still need training to align the representation spaces.
+
+### Learning modes
+With two different encoders, we need to train them to build a shared representation space, where the two
+representations (image, STEP file) of the same object get the same embedding and different objects get different
+embeddings. Each object becomes a cluster in the latent space, while drawings or STEP files with no matching
+counterpart are outliers outside these clusters. A cosine similarity or another similarity metric could then assign
+predictions to the input drawing.
+
+#### Dual encoders with contrastive learning task
+We could train the separate encoders with a projection head on a contrastive loss (e.g. InfoNCE), so that matching
+inputs are close and different objects are very distant in the shared space.
+
+#### Dual encoders with classification task
+Instead of a contrastive loss, we could give binary labels to pairs of inputs: true pairs are *MATCH*, "fake" pairs
+(inputs of different objects) are *NO_MATCH*. The probability of the match class is then the similarity score to rank
+results.
+
+### Fitting similarity score threshold
+To return *NO_MATCH* for drawings with no match in the gallery, we need a threshold on the similarity score. The
+algorithm always returns the 10 most similar parts in descending order of score; if all the gallery parts score below
+the threshold, *NO_MATCH* is put first, followed by the 9 most similar parts.
+
+The threshold can be fit:
+- on a **calibration** set;
+- as a **learnable** parameter of the network, with an extra term in the loss.
 
 ## What I built
+I've decided to build a *contrastive learning task using dual encoders*:
 
-- **Drawing encoder:** DINOv3 ViT-B/16 with LoRA (rank 16) on the attention
-  layers and a linear head to a 256-d space. The whole sheet goes in: the
-  long side is resized to 768 px and the sheet is padded to a white square,
-  so thin lines and the aspect ratio are kept.
-- **Part encoder:** the B-Rep tower of MM-CAD (BRepFormer), with LoRA and a
-  linear head. Input: features of up to 192 faces, and the pairwise face
-  topology, precomputed once per part. Only geometry and topology are read
-  from the STEP files, never names or metadata.
-- **Random rotations:** each part is moved to a canonical pose from its
-  principal axes. When two axes or a sign are ambiguous, every plausible pose
-  is kept, and a part scores its best pose.
-- **Training:** symmetric InfoNCE with a learnable temperature. Drawings of
-  copies of the same part are positives, never negatives. The 3,975 drawings
-  are split 3,378 / 597 by part group, so validation parts are unseen, like
-  the test set. 20 epochs; the best epoch is chosen by validation top-1.
-- **Negative parts:** 20% of the unlabelled gallery parts (1,782, never
-  test parts) are added to the training batches with no drawing, only as
-  wrong parts for the drawings. The held-out parts are hidden among the
-  unlabelled parts, so about 20% of them may be among these negatives: the
-  model sees their geometry, never with a drawing.
-- **`NO_MATCH`:** each validation drawing is scored against the whole
-  gallery twice, with its part in the candidates and with all its copies
-  hidden, as in a gallery where the part was removed. The cutoff on the best
-  score that separates the two cases best is saved in the checkpoint. Below
-  it, `NO_MATCH` comes first, followed by the best parts.
+### Drawing encoder: DINOv3
+Using **DINOv3** (ViT-B/16) guarantees deep and rich representations of the drawing: with thin lines and numbers in
+the drawing, we need a strong encoder. We don't have millions of samples, so the encoder is frozen and adapted with
+**LoRA** (rank 16). The image is fed at high resolution (768px) so thin lines are not lost, and its aspect ratio is kept
+by padding with white pixels, to avoid distortions (e.g. circles becoming ellipses, objects getting shorter).
 
-## Metrics
+### STEP file encoder: B-REP tower of MM-CAD (BRepFormer)
+Only the geometry and topology of up to 192 faces per part are read from the STEP file (never names or metadata) and
+encoded by a transformer-based network, pre-trained on B-REP features of CAD files. For the same reason as above, I
+used a frozen backbone with **LoRA** adapters here too.
 
-The engineer reads the list from the top, so I use:
+### Rotation normalization
+While brainstorming, I've found out that the B-REP tower is very sensitive to rotations, and most of its face features
+are absolute coordinates, so they change with translations too. So each part is moved to have its surface centre at
+the origin, and rotated to a canonical pose with its longest direction on the x axis and its shortest on the z axis
+(PCA on its surface); when this rotation is not clear, we keep all likely rotations and use the one that matches the
+drawing best.
 
-- **Top-1 accuracy** (a correct `NO_MATCH` counts as right): how often the
-  first part they open is the right one.
-- **MRR@10:** how far down the list the right part is, so how many wrong
-  parts they open first.
-- **`NO_MATCH` errors, by type:** a false `NO_MATCH` costs the most, because
-  the engineer stops looking for a part that exists and searches by hand. A
-  missed `NO_MATCH` only costs the time to check ten wrong parts.
+### Shared embedding space
+Each encoder ends with a small linear layer that maps its output to the same 256-number vector, scaled to length 1, so
+the score between a drawing and a part is their cosine similarity. A drawing and its part should get similar vectors,
+drawings and parts of different objects different ones.
 
-| Set | Top-1 | MRR@10 |
-|---|---|---|
-| Validation (597 drawings, best epoch) | TODO | TODO |
-| Test (1,104 drawings) | TODO | TODO |
-| Reference baselines (test) | 10% / 29% | |
+### Training
+I've used **symmetric InfoNCE with a learnable temperature**; drawings of copies of the same object are positives,
+never negatives. We also learn a score limit t: an extra loss term pushes each drawing's score with its correct part
+above t and with the best wrong part below t, so at inference we return *NO_MATCH* when even the best part scores below
+t.
 
-The test numbers rank each drawing against every copy and pose of the test
-parts, not the whole gallery, and without `NO_MATCH`. TODO: `NO_MATCH`
-acceptance and detection rates from the calibration.
+The 3,975 training drawings are split by part group into training (3,378) and validation (597, 15%), so the validation
+parts are never seen in training. In each batch, every drawing and its own part are a correct pair, and the parts of
+the other drawings are wrong answers (and vice versa), so wrong answers come for free from the correct pairs. On top of
+this, we sample 20% of the gallery parts in neither the training nor the test labels, split them between training and
+validation in proportion to their drawings, and add them to the batches as extra wrong answers. Held-out drawings may
+show some of these parts (about 20% of the held-out parts may be sampled): the model sees their geometry, but never
+with a drawing.
+
+I trained for 40 epochs with batch 64 in bfloat16.
+
+### Metrics
+In validation and test, each drawing is ranked against the whole gallery (~14k parts). The engineer reads the list from
+the top, so I used:
+- **Top-1 accuracy**: how often the first part they open is the right one.
+- **MRR@10**: how far down the top 10 the right part is, so how many wrong parts they open first.
+
+Since we have no real drawings without a STEP part, we create them: for 20% of the drawings (always the same ones) we
+hide every copy of their part from the gallery, so *NO_MATCH* becomes their right answer and we can measure how well t
+decides when to return it. Each metric has two versions:
+- **without *NO_MATCH*** (`top1`, `mrr10`): no part is hidden and t is not used, so it measures only the ranking.
+- **with *NO_MATCH*** (`top1_no_match`, `mrr10_no_match`): the list is built as at inference, with t. For the hidden
+  drawings, only *NO_MATCH* in first position is right; for the others, a *NO_MATCH* before their part is wrong.
+
+The best epoch has the highest validation `top1_no_match`, which rewards both a good ranking and a good threshold.
 
 ## How it went
 
-TODO: learning curves, what changed the results, and what did not work. In
-float32, batch 64 does not fit in 80 GB, so `full_b32` trained with batch
-32; the later runs use batch 64 in bfloat16.
+TODO: learning curves, what changed the results, and what did not work. In float32, batch 64 does not fit in 80 GB, so
+`full_b32` trained with batch 32; the later runs use batch 64 in bfloat16.
 
 ## Failure modes
 
-TODO: after the test run, group the wrong answers by type of part and
-error.
+TODO: after the test run, group the wrong answers by type of part and error.
 
 ## What I would do next
-
-TODO: after the failure analysis.
+- **Random rotations as augmentation**: rotate each part at random during training, so the STEP encoder learns to
+  ignore rotations and the canonical pose step is no longer needed.
+- **Productionize the code**: most of the code is vibe-coded, so I would review and simplify it, and add tests for the
+  critical parts.
 
 ## Use of AI tools
-
-I used coding agents for the first brainstorming, for long question and
-answer sessions on the design, and then to build the code infrastructure.
+I used coding agents for the first brainstorming, asking them to search and report the techniques used for similar
+problems, explore the panorama and help me gain knowledge on the field and techniques. Once I had a main idea, I did an 
+extensive QnA session with the coding agent to clarify doubts, take shared decisions and ask for opinions. Finally, with
+the design complete, I vibe-coded the whole code infrastructure.
